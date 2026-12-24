@@ -138,7 +138,10 @@ add_action(
 				'menu_position'      => 8,
 				// 'custom-fields' exposes the registered meta to the REST API.
 				'supports'           => array( 'title', 'thumbnail', 'author', 'custom-fields' ),
-				'capability_type'    => 'post',
+				// Own permissions, separate from news items, so the news rights of an
+				// Agency Officer give no access here (TSD 2.5.2). Granted to the
+				// administrator role by a data migration (inc/migrations.php).
+				'capability_type'    => array( 'nsw_agency', 'nsw_agencies' ),
 				'map_meta_cap'       => true,
 			)
 		);
@@ -171,7 +174,8 @@ add_action(
 				'menu_position'      => 9,
 				// 'custom-fields' exposes the registered meta to the REST API.
 				'supports'           => array( 'title', 'thumbnail', 'author', 'custom-fields' ),
-				'capability_type'    => 'post',
+				// Own permissions, like agencies (see above).
+				'capability_type'    => array( 'nsw_partner', 'nsw_partners' ),
 				'map_meta_cap'       => true,
 			)
 		);
@@ -202,7 +206,8 @@ add_action(
 				'menu_icon'          => 'dashicons-editor-help',
 				'menu_position'      => 10,
 				'supports'           => array( 'title', 'editor', 'author' ),
-				'capability_type'    => 'post',
+				// Own permissions, like agencies (see above).
+				'capability_type'    => array( 'nsw_faq', 'nsw_faqs' ),
 				'map_meta_cap'       => true,
 				'taxonomies'         => array( 'nsw_faq_category' ),
 			)
@@ -248,6 +253,10 @@ add_action(
 				'map_meta_cap'       => true,
 			)
 		);
+
+		// WordPress gives pages no excerpt field; revisions keep title, content and
+		// excerpt of pages (TSD 2.5.4).
+		add_post_type_support( 'page', 'excerpt' );
 	}
 );
 
@@ -290,13 +299,38 @@ function nsw_theme_sanitize_service_type( $value ): string {
 }
 
 /**
+ * Sanitize the "Visible until" meta: a real calendar date written as YYYY-MM-DD.
+ * Anything else gives an empty string, which means no end date.
+ */
+function nsw_theme_sanitize_visible_until( $value ): string {
+	$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+	if ( ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m ) || ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) ) {
+		return '';
+	}
+	return $value;
+}
+
+/**
+ * Sanitize the external address of a document: a full http or https address with a
+ * host name, else an empty string. Not sanitize_text_field, which removes encoded characters
+ * (%20, %C3%AB) from an address.
+ */
+function nsw_theme_sanitize_doc_external_url( $value ): string {
+	$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+	// esc_url_raw() lets relative addresses through.
+	$url = preg_match( '#^https?://[^/]#i', $value ) ? esc_url_raw( $value, array( 'http', 'https' ) ) : '';
+	// It also drops characters: 'https://<>' would leave only 'https://'.
+	return preg_match( '/[\p{L}\p{N}]/u', (string) wp_parse_url( $url, PHP_URL_HOST ) ) ? $url : '';
+}
+
+/**
  * Register custom meta for REST exposure (so the block editor and theme can read it cleanly).
  */
 add_action(
 	'init',
 	function () {
 
-		$register = function ( string $post_type, string $key, string $type = 'string' ) {
+		$register = function ( string $post_type, string $key, string $type = 'string', string $sanitize = 'sanitize_text_field' ) {
 			register_post_meta(
 				$post_type,
 				$key,
@@ -307,7 +341,7 @@ add_action(
 					'auth_callback'     => function () {
 						return current_user_can( 'edit_posts' );
 					},
-					'sanitize_callback' => 'string' === $type ? 'sanitize_text_field' : null,
+					'sanitize_callback' => 'string' === $type ? $sanitize : null,
 				)
 			);
 		};
@@ -320,19 +354,25 @@ add_action(
 
 		// Document meta.
 		$register( NSW_THEME_CPT_DOCUMENT, '_nsw_theme_doc_file_id',      'integer' );
-		$register( NSW_THEME_CPT_DOCUMENT, '_nsw_theme_doc_external_url', 'string' );
+		$register( NSW_THEME_CPT_DOCUMENT, '_nsw_theme_doc_external_url', 'string', 'nsw_theme_sanitize_doc_external_url' );
 		$register( NSW_THEME_CPT_DOCUMENT, '_nsw_theme_doc_file_type',    'string' );
 		$register( NSW_THEME_CPT_DOCUMENT, '_nsw_theme_doc_size',         'string' );
+
+		// Last visible day of a document or service guide; inc/visible-until.php
+		// returns the item to draft after it.
+		$register( NSW_THEME_CPT_DOCUMENT, '_nsw_theme_visible_until', 'string', 'nsw_theme_sanitize_visible_until' );
+		$register( NSW_THEME_CPT_SERVICE,  '_nsw_theme_visible_until', 'string', 'nsw_theme_sanitize_visible_until' );
 
 		// Agency meta. Language now lives in Polylang (one post per language);
 		// name / abbreviation / description / documents are single-language and
 		// belong to the post's own language. id / colour / website are shared
 		// across translations (see the pll_copy_post_metas filter below).
+		// Multi-line fields need sanitize_textarea_field to keep their line breaks.
 		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_id',      'string' );
 		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_abbr',    'string' );
 		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_name',    'string' );
-		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_desc',    'string' );
-		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_docs',    'string' );
+		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_desc',    'string', 'sanitize_textarea_field' );
+		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_docs',    'string', 'sanitize_textarea_field' );
 		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_color',   'string' );
 		$register( NSW_THEME_CPT_AGENCY, '_nsw_theme_agency_website', 'string' );
 
@@ -341,7 +381,7 @@ add_action(
 		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_id',      'string' );
 		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_type',    'string' );
 		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_name',    'string' );
-		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_desc',    'string' );
+		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_desc',    'string', 'sanitize_textarea_field' );
 		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_color',   'string' );
 		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_website', 'string' );
 		$register( NSW_THEME_CPT_PARTNER, '_nsw_theme_partner_logo_bg', 'string' );
@@ -392,7 +432,8 @@ add_filter(
  * sync on save, so brand colour / website / logo / type live in one place. For
  * services, the operation type and the responsible agency are the same fact in
  * both languages, so they are shared too. The per-language copy (name,
- * abbreviation, description, documents) is intentionally NOT listed here.
+ * abbreviation, description, documents) is intentionally NOT listed here, and
+ * neither is "Visible until": each language version has its own date.
  */
 add_filter(
 	'pll_copy_post_metas',

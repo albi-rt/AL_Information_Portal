@@ -113,19 +113,32 @@
 	function initReveal() {
 		var elements = document.querySelectorAll("[data-reveal]");
 		if (!elements.length) return;
-		if (!("IntersectionObserver" in window)) {
-			elements.forEach(function (el) { el.classList.add("is-visible"); });
-			return;
-		}
+		// Without the observer nothing is hidden: the stylesheet shows every section.
+		if (!("IntersectionObserver" in window)) return;
 		var io = new IntersectionObserver(function (entries) {
 			entries.forEach(function (entry) {
 				if (entry.isIntersecting) {
+					entry.target.classList.remove("is-waiting");
 					entry.target.classList.add("is-visible");
 					io.unobserve(entry.target);
 				}
 			});
 		}, { threshold: 0.12, rootMargin: "0px 0px -10% 0px" });
-		elements.forEach(function (el) { io.observe(el); });
+		var onScreen = [];
+		var below = [];
+		elements.forEach(function (el) {
+			(el.getBoundingClientRect().top < window.innerHeight ? onScreen : below).push(el);
+		});
+		below.forEach(function (el) {
+			el.classList.add("is-waiting");
+			io.observe(el);
+		});
+		// The stylesheet fades these in, which takes 0.9 s with the longest delay.
+		// After that they are marked as shown, so that the fade does not start
+		// again when a filter hides one and shows it later.
+		setTimeout(function () {
+			onScreen.forEach(function (el) { el.classList.add("is-visible"); });
+		}, 1000);
 	}
 
 	function initStatsCounter() {
@@ -138,6 +151,15 @@
 			});
 			return;
 		}
+		// The page holds the final figures. They start at 0 only when they will count up:
+		// figures the visitor already reads, because this script came late, stay as they are.
+		nodes = Array.prototype.filter.call(nodes, function (n) {
+			var section = n.closest("[data-reveal]");
+			return !section || window.getComputedStyle(section).opacity !== "1";
+		});
+		nodes.forEach(function (n) {
+			n.textContent = "0" + (n.getAttribute("data-stat-suffix") || "");
+		});
 		var io = new IntersectionObserver(function (entries) {
 			entries.forEach(function (entry) {
 				if (!entry.isIntersecting) return;
@@ -150,7 +172,8 @@
 				function tick(now) {
 					var p = Math.min((now - t0) / duration, 1);
 					var v = Math.round(start + (target - start) * (1 - Math.pow(1 - p, 3)));
-					el.textContent = v + suffix;
+					// The last figure is the one entered, because parseInt cuts "1,200" and "99.5".
+					el.textContent = (p < 1 ? v : el.getAttribute("data-stat-target")) + suffix;
 					if (p < 1) requestAnimationFrame(tick);
 				}
 				requestAnimationFrame(tick);
@@ -483,11 +506,22 @@
 				}
 			}
 
-			var payload = {};
-			new FormData(form).forEach(function (value, key) {
-				if (typeof File !== "undefined" && value instanceof File) return;
-				payload[key] = value;
-			});
+			// Sent as multipart/form-data: every field, the consent box (only when
+			// ticked) and the attachment. The browser sets the Content-Type.
+			var body = new FormData(form);
+			var fileInput = form.querySelector("input[type=file][name]");
+			if (fileInput) {
+				var file = fileInput.files && fileInput.files[0];
+				var maxBytes = Number(fileInput.getAttribute("data-max-bytes")) || 0;
+				if (!file) {
+					body.delete(fileInput.name);
+				} else if (maxBytes && file.size > maxBytes) {
+					feedback.textContent = fileInput.getAttribute("data-too-large") || I18N.error || "Error";
+					feedback.classList.add("form__feedback--err");
+					fileInput.focus();
+					return;
+				}
+			}
 
 			submit.disabled = true;
 			submit.setAttribute("aria-busy", "true");
@@ -496,10 +530,9 @@
 			fetch(REST_URL + "contact", {
 				method: "POST",
 				headers: {
-					"Content-Type": "application/json",
 					"X-WP-Nonce": REST_NONCE
 				},
-				body: JSON.stringify(payload)
+				body: body
 			}).then(function (res) {
 				return res.json().then(function (data) { return { ok: res.ok, data: data }; });
 			}).then(function (result) {
@@ -524,12 +557,16 @@
 				if (labelSpan) labelSpan.textContent = defaultLabel;
 			});
 		});
+		// The page has the button disabled. Without this script the browser would
+		// send the form itself and put the whole message in the page address.
+		submit.disabled = false;
 	}
 
 	function initAccordions() {
 		var items = document.querySelectorAll(".accordion__item details");
 		if (!items.length) return;
-		var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		// Reduced motion: the browser opens and closes the answers by itself, at once.
+		if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		var DURATION = 250;
 		var EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 
@@ -545,7 +582,6 @@
 			var pendingOpen = false;
 
 			summary.addEventListener("click", function (e) {
-				if (reduce) return; // let the browser handle it natively
 				e.preventDefault();
 				if (animation) animation.cancel();
 
@@ -587,7 +623,48 @@
 		});
 	}
 
+	/* Home page video. The markup has no autoplay attribute: the video starts here,
+	   and only when the visitor does not ask for reduced motion. */
+	function initHeroVideo() {
+		var video = document.querySelector("[data-hero-video]");
+		var toggle = document.querySelector("[data-hero-toggle]");
+		if (!video || !toggle) return;
+		var mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+		var stopped = false; // the visitor paused it: do not start it again by itself
+
+		function sync() {
+			toggle.setAttribute("aria-label", toggle.getAttribute(video.paused ? "data-label-play" : "data-label-pause"));
+			toggle.classList.toggle("is-paused", video.paused);
+		}
+		function start() {
+			var playing = video.play();
+			if (playing && playing.catch) playing.catch(sync); // the browser may refuse to play
+		}
+		function applyMotionSetting() {
+			if (mq.matches) {
+				video.pause();
+				if (video.currentTime > 0) video.load(); // back to the poster
+				sync(); // load() drops the pending pause event
+			} else if (!stopped) {
+				start();
+			}
+		}
+
+		video.addEventListener("play", sync);
+		video.addEventListener("pause", sync);
+		toggle.addEventListener("click", function () {
+			stopped = !video.paused;
+			if (stopped) video.pause();
+			else start();
+		});
+		(mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq))("change", applyMotionSetting);
+		applyMotionSetting();
+		sync();
+		toggle.hidden = false;
+	}
+
 	ready(function () {
+		initHeroVideo();
 		initHeaderScroll();
 		initDropdowns();
 		initMobileNav();

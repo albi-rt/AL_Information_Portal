@@ -338,10 +338,20 @@ ul { margin: 0; padding: 0; list-style: none; }
 	top: 0;
 	z-index: 50;
 	width: 100%;
+	transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+/* The blurred background sits on a pseudo-element: backdrop-filter on the header
+   itself would make it the containing block of the open menu (position: fixed),
+   which then gets the height of the header instead of the screen. */
+.site-header::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
 	background: color-mix(in oklab, var(--background) 80%, transparent);
-	backdrop-filter: blur(8px);
 	-webkit-backdrop-filter: blur(8px);
-	transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+	backdrop-filter: blur(8px);
+	transition: background 0.3s ease;
 }
 /* When the WP admin bar is showing, push the sticky header below it.
    The admin bar is 32px tall at >=783px and 46px tall below 783px (WP's own breakpoint). */
@@ -349,8 +359,8 @@ body.admin-bar .site-header { top: 32px; }
 @media screen and (max-width: 782px) {
 	body.admin-bar .site-header { top: 46px; }
 }
+.site-header[data-scrolled="true"]::before { background: color-mix(in oklab, var(--background) 95%, transparent); }
 .site-header[data-scrolled="true"] {
-	background: color-mix(in oklab, var(--background) 95%, transparent);
 	border-bottom: 1px solid var(--border);
 	box-shadow: var(--shadow-sm);
 }
@@ -454,11 +464,6 @@ body.admin-bar .site-header { top: 32px; }
 .site-header__login:focus-visible {
 	transform: none;
 }
-@media (max-width: 767px) {
-	/* The desktop login button is hidden on narrow viewports — the mobile
-	   nav surfaces its own copy at the top of the drawer. */
-	.site-header__login { display: none; }
-}
 
 /* Mobile nav: the Login button sits at the top of the drawer, full-width,
    visually separated from the navigation links below it. */
@@ -475,12 +480,11 @@ body.admin-bar .site-header { top: 32px; }
 	height: 1rem;
 }
 .lang-switcher {
-	display: none;
+	display: inline-flex;
 	align-items: center;
 	gap: 0.25rem;
 	font-size: 0.875rem;
 }
-@media (min-width: 768px) { .lang-switcher { display: inline-flex; } }
 .lang-switcher__sep { color: var(--muted-foreground); font-size: 0.875rem; user-select: none; }
 .lang-switcher__link {
 	display: inline-flex;
@@ -603,11 +607,15 @@ body.admin-bar .site-header { top: 32px; }
 	align-items: center;
 }
 @media (min-width: 640px) { .site-footer__bottom-text { align-items: flex-start; } }
-.site-footer__copyright, .site-footer__funding {
+.site-footer__copyright, .site-footer__funding, .site-footer__legal {
 	font-size: 0.75rem; /* text-xs */
-	color: color-mix(in oklab, var(--primary-foreground) 60%, transparent);
+	color: color-mix(in oklab, var(--primary-foreground) 80%, transparent); /* 6:1 on the purple; 60% was below the WCAG AA minimum of 4.5:1 */
 	margin: 0;
 }
+.site-footer__legal { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 1.25rem; }
+.site-footer__legal a { display: inline-block; padding-block: 0.25rem; color: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
+.site-footer__legal a:hover { color: var(--primary-foreground); }
+.site-footer__legal a:focus-visible { outline: 2px solid var(--primary-foreground); outline-offset: 2px; border-radius: var(--radius-sm); color: var(--primary-foreground); }
 
 /* ---------------------------------------------------------------------
    Hero
@@ -652,6 +660,33 @@ body.admin-bar .site-header { top: 32px; }
 @media (min-width: 640px) { .hero--large__subtitle { font-size: 1.25rem; } }
 .hero--large__actions { margin-top: 2.5rem; display: flex; flex-direction: column; gap: 1rem; }
 @media (min-width: 640px) { .hero--large__actions { flex-direction: row; } }
+/* Pause / play button of the video: in the 8rem top padding of the content, so it is on
+   the screen at once and never covers the texts or buttons, however small the screen. */
+.hero--large__toggle {
+	position: absolute;
+	top: 1rem;
+	right: 1rem;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 2.75rem; /* 44px */
+	height: 2.75rem;
+	padding: 0;
+	border: 1px solid rgba(255,255,255,0.7);
+	border-radius: 9999px;
+	background: rgba(0,0,0,0.65);
+	color: #fff;
+	cursor: pointer;
+	transition: background 0.15s ease;
+}
+.hero--large__toggle[hidden] { display: none; }
+@media (min-width: 640px) { .hero--large__toggle { right: 1.5rem; } }
+@media (min-width: 1024px) { .hero--large__toggle { right: 2rem; } }
+.hero--large__toggle:hover { background: rgba(0,0,0,0.85); }
+.hero--large__toggle:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 2px #000; }
+.hero--large__toggle-play,
+.hero--large__toggle.is-paused .hero--large__toggle-pause { display: none; }
+.hero--large__toggle.is-paused .hero--large__toggle-play { display: block; }
 
 .hero--compact { padding-block: 5rem; }
 @media (min-width: 768px) { .hero--compact { padding-block: 6rem; } } /* py-20 md:py-24 */
@@ -871,6 +906,7 @@ body.admin-bar .site-header { top: 32px; }
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	background: var(--primary); /* a partner without its own colour */
 	color: #fff;
 	font-size: 0.75rem;
 	font-weight: 700;
@@ -919,6 +955,7 @@ body.admin-bar .site-header { top: 32px; }
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	background: var(--primary); /* a partner without its own colour */
 	color: #fff;
 	font-size: 0.75rem;
 	font-weight: 700;
@@ -968,10 +1005,6 @@ body.admin-bar .site-header { top: 32px; }
 	object-fit: cover;
 	display: block;
 }
-.news-card__placeholder-label {
-	position: relative;
-	z-index: 1;
-}
 /* Layout uses explicit mb-3 / mt-2 to match the Next.js `<div mb-3>` + `<p mt-2>` source. */
 .news-card__body { padding: 1.25rem; display: flex; flex-direction: column; flex: 1; }
 .news-card__meta { display: flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; color: var(--muted-foreground); margin-bottom: 0.75rem; /* mb-3 */ }
@@ -1007,7 +1040,6 @@ body.admin-bar .site-header { top: 32px; }
 @media (hover: hover) and (pointer: fine) {
 	.event-card:hover { box-shadow: var(--shadow-lg); transform: translateY(-2px); }
 }
-.event-card--past { opacity: 0.75; }
 .event-card__date {
 	flex: none;
 	min-width: 3.75rem;
@@ -1020,6 +1052,8 @@ body.admin-bar .site-header { top: 32px; }
 	align-items: center;
 	justify-content: center;
 }
+/* A past event: grey date instead of a paler card, so its small texts keep a contrast of 4.5 to 1. */
+.event-card--past .event-card__date { background: var(--secondary); color: var(--muted-foreground); }
 .event-card__month { font-size: 0.75rem; font-weight: 500; }
 .event-card__day { font-family: var(--font-serif); font-size: 1.5rem; font-weight: 700; line-height: 1; }
 .event-card__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.375rem; }
@@ -1455,6 +1489,8 @@ body.admin-bar .site-header { top: 32px; }
 }
 .form__error { color: var(--destructive); font-size: 0.75rem; }
 .form__honeypot { position: absolute; left: -9999px; top: -9999px; width: 1px; height: 1px; opacity: 0; }
+/* Greyed until main.js is ready to send. While it sends, the button is busy instead. */
+.form button[type="submit"]:disabled:not([aria-busy]) { opacity: 0.5; cursor: not-allowed; }
 .form__feedback { padding: 0.75rem 1rem; border-radius: var(--radius); font-size: 0.875rem; }
 /* Collapse the feedback box when it has no content so it doesn't reserve space
    between the privacy checkbox and the submit button. */
@@ -1612,21 +1648,39 @@ body.admin-bar .site-header { top: 32px; }
    Reveal animation (replaces Framer Motion)
    --------------------------------------------------------------------- */
 
+/* The stylesheet alone fades every section in when the page opens, so the text
+   shows even when main.js does not run. main.js then hides the sections below
+   the visible part of the page (is-waiting) and fades each one in when the
+   visitor scrolls to it (is-visible). */
+@keyframes nsw-reveal {
+	from { opacity: 0; transform: translateY(16px); }
+}
 [data-reveal] {
+	transform: translateY(0);
+	animation: nsw-reveal 0.6s ease backwards;
+}
+[data-reveal-delay="1"] { animation-delay: 0.1s; }
+[data-reveal-delay="2"] { animation-delay: 0.2s; }
+[data-reveal-delay="3"] { animation-delay: 0.3s; }
+[data-reveal].is-waiting {
 	opacity: 0;
 	transform: translateY(16px);
-	transition: opacity 0.6s ease, transform 0.6s ease;
+	animation: none;
 }
 [data-reveal].is-visible {
 	opacity: 1;
 	transform: translateY(0);
+	transition: opacity 0.6s ease, transform 0.6s ease;
+	animation: none;
 }
 [data-reveal-delay="1"].is-visible { transition-delay: 0.1s; }
 [data-reveal-delay="2"].is-visible { transition-delay: 0.2s; }
 [data-reveal-delay="3"].is-visible { transition-delay: 0.3s; }
 
 @media (prefers-reduced-motion: reduce) {
-	[data-reveal] { opacity: 1; transform: none; transition: none; }
+	[data-reveal],
+	[data-reveal].is-waiting,
+	[data-reveal].is-visible { opacity: 1; transform: none; transition: none; animation: none; }
 	.card, .agency-card, .news-card, .event-card, .feature { transition: none; }
 }
 
@@ -2046,6 +2100,81 @@ body.admin-bar .site-header { top: 32px; }
 /* Right cluster + logo */
 .site-header__right { display: flex; align-items: center; gap: 1rem; }
 .site-header .wp-block-site-logo img, .site-header .custom-logo { height: 48px; width: auto; max-width: 100%; object-fit: contain; }
+
+/* The switcher and Login never shrink; the logo gives way instead. */
+.site-header__right { flex: none; }
+.site-header .site-header__logo { flex: 0 1 auto; min-width: 0; }
+.site-header .custom-logo { object-position: left center; }
+
+/* Menu button. WordPress shows the full menu from 600px, but the menu, the switcher
+   and Login only fit on one line from about 1050px. */
+.site-header .wp-block-navigation__responsive-container-open {
+	align-items: center;
+	justify-content: center;
+	width: 2.75rem; /* 44px */
+	height: 2.75rem;
+}
+@media (max-width: 1099px) {
+	.site-header nav.wp-block-navigation { flex: none; margin-inline-start: auto; }
+	.site-header .wp-block-navigation__responsive-container-open:not(.always-shown) { display: flex; }
+	.site-header .wp-block-navigation__responsive-container:not(.hidden-by-default):not(.is-menu-open) { display: none; }
+}
+@media (max-width: 639px) {
+	.site-header__inner.site-header__inner { gap: 0.25rem; padding-inline: 0.75rem; }
+	.site-header__right.site-header__right { gap: 0.375rem; }
+	.site-header__login { height: auto; padding: 0; }
+	.site-header__login .wp-block-button__link { padding: 0.7rem 0.65rem; }
+	.lang-switcher { gap: 0; }
+	.lang-switcher__sep { display: none; }
+	.lang-switcher__link { min-width: 2rem; height: 2.25rem; }
+}
+
+/* Open menu: fills the screen and scrolls, with the submenus listed under their item. */
+.site-header .wp-block-navigation__responsive-container-close {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 2.75rem;
+	height: 2.75rem;
+}
+.site-header .wp-block-navigation__responsive-container.is-menu-open { overscroll-behavior: contain; }
+.site-header .is-menu-open .wp-block-navigation__responsive-container-content.wp-block-navigation__responsive-container-content { align-items: stretch; padding-top: 3.25rem; }
+.site-header .is-menu-open .wp-block-navigation__responsive-container-content .wp-block-navigation__container,
+.site-header .is-menu-open .wp-block-navigation__responsive-container-content .wp-block-navigation-item { align-items: stretch; gap: 0; }
+.site-header .is-menu-open .wp-block-navigation__responsive-container-content .wp-block-navigation-item__content { padding: 0.625rem 0; font-size: 1.0625rem; line-height: 1.5; }
+/* Language switcher and Login inside the menu: the open menu covers those of the header. */
+.site-header__menu-extras { display: none; }
+.site-header .is-menu-open .site-header__menu-extras {
+	position: sticky; /* in view also when the menu is longer than the screen */
+	bottom: 0;
+	z-index: 3; /* the submenus have 2 */
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding-block: 0.75rem;
+	border-top: 1px solid var(--border);
+	background: var(--background);
+}
+.site-header__menu-extras .lang-switcher { gap: 0.5rem; }
+.site-header__menu-extras .lang-switcher__link { min-width: 2.75rem; height: 2.75rem; font-size: 0.875rem; } /* 44px */
+.site-header__menu-extras .site-header__login { height: auto; padding: 0; }
+.site-header__menu-extras .site-header__login .wp-block-button__link { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1rem; }
+/* The link colours of the menu would make these two unreadable on their purple background. */
+.site-header .site-header__menu-extras .lang-switcher__link.is-active,
+.site-header .site-header__menu-extras .wp-block-button__link { color: var(--primary-foreground); }
+/* The link rules of the menu and of a:hover would make the text purple on purple. */
+.site-header .site-header__menu-extras .wp-block-button__link:hover,
+.site-header .site-header__login .wp-block-button__link:hover { color: var(--primary-foreground); }
+/* Keyboard focus must not stop behind the row above. */
+.site-header .wp-block-navigation__responsive-container.is-menu-open { scroll-padding-bottom: 5rem; }
+.site-header .is-menu-open .wp-block-navigation__responsive-container-content .has-child .wp-block-navigation__submenu-container {
+	gap: 0;
+	min-width: 0;
+	padding: 0 0 0.5rem 1.25rem;
+	border-radius: 0;
+	box-shadow: none;
+}
 
 /* Footer navigation (block Navigation menus rendered as vertical lists) */
 .site-footer .wp-block-navigation { display: block; }

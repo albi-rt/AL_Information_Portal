@@ -12,9 +12,12 @@
  * SAME capabilities the wp-admin UI enforces — this route grants no new powers:
  *
  *   - CREATE: publishes if the user may `publish_posts`, else saves `pending`
- *     for admin review. For News this runs the theme's agency stamping
- *     (save_post_post in inc/agency-news.php).
+ *     for admin review. For News and Services this runs the theme's agency
+ *     stamping (save_post in inc/agency-news.php): items from an Agency Officer
+ *     account take the account's agency. The agency is never accepted as meta.
  *   - UPDATE of a draft/pending/future item: in place, if the user may edit it.
+ *     A draft becomes `pending` again if the user may not publish. An item in the
+ *     trash is not found, so the call creates a new one.
  *   - UPDATE of a PUBLISHED item: a full editor (`edit_post`) writes it live; a
  *     non-full editor who may `copy_post` (PublishPress Revisions' agency-scoped
  *     gate) submits a pending-revision into the approval queue instead. Repeat
@@ -227,13 +230,19 @@ function nsw_rest_find_post( string $type, string $external_id, string $lang ): 
 
 /**
  * Allowed passthrough meta keys for a type: registered for that subtype AND
- * exposed via show_in_rest, excluding our private identity key.
+ * exposed via show_in_rest, excluding our private identity key and the agency
+ * keys. The agency is never set through this endpoint: items from Agency
+ * Officer accounts take the account's agency on save (inc/agency-news.php).
  */
 function nsw_rest_allowed_meta_keys( string $type ): array {
+	$never = array( NSW_API_EXTERNAL_ID );
+	if ( function_exists( 'nsw_agency_scoped_types' ) ) {
+		$never = array_merge( $never, array_column( nsw_agency_scoped_types(), 'meta' ) );
+	}
 	$keys       = array();
 	$registered = get_registered_meta_keys( 'post', $type );
 	foreach ( $registered as $key => $meta_args ) {
-		if ( ! empty( $meta_args['show_in_rest'] ) && NSW_API_EXTERNAL_ID !== $key ) {
+		if ( ! empty( $meta_args['show_in_rest'] ) && ! in_array( $key, $never, true ) ) {
 			$keys[] = $key;
 		}
 	}
@@ -269,8 +278,79 @@ function nsw_rest_validate_meta( $meta, string $type ) {
 			array( 'status' => 400 )
 		);
 	}
-	return $meta;
+	return nsw_rest_invalid_meta_error( $meta ) ?? nsw_rest_meta_type_error( $meta, $type ) ?? $meta;
 }
+
+/** The error for a meta value that is not valid. */
+function nsw_rest_meta_value_error( string $key, string $format ): WP_Error {
+	return new WP_Error(
+		'nsw_rest_invalid_meta',
+		sprintf(
+			/* translators: 1: meta key, 2: expected format. */
+			__( 'Invalid value for meta key %1$s. Expected: %2$s, or an empty string to remove the value.', 'nsw-theme' ),
+			$key,
+			$format
+		),
+		array( 'status' => 400 )
+	);
+}
+
+/**
+ * The error for a list, an object, true, false or null in a text field, or for something
+ * else than a whole number in a number field, or null. The sanitize callbacks turn such a
+ * value into '', which would remove the stored one.
+ */
+function nsw_rest_meta_type_error( array $meta, string $type ): ?WP_Error {
+	$registered = get_registered_meta_keys( 'post', $type );
+	foreach ( $meta as $key => $value ) {
+		if ( 'integer' === ( $registered[ $key ]['type'] ?? 'string' ) ) {
+			if ( '' !== $value && ! is_int( $value ) && ! ( is_string( $value ) && ctype_digit( $value ) ) ) {
+				return nsw_rest_meta_value_error( $key, __( 'a whole number', 'nsw-theme' ) );
+			}
+		} elseif ( ! is_string( $value ) && ! is_int( $value ) && ! is_float( $value ) ) {
+			return nsw_rest_meta_value_error( $key, __( 'a text', 'nsw-theme' ) );
+		}
+	}
+	return null;
+}
+
+/**
+ * The error for a "Visible until" date, an event date or an external address that is not
+ * valid, or null. The sanitize callbacks of these keys (inc/post-types.php) turn such a value
+ * into '', which would remove the stored one while the caller is told it was saved.
+ * '' itself is valid: it removes the value.
+ */
+function nsw_rest_invalid_meta_error( array $meta ): ?WP_Error {
+	$checks = array(
+		'_nsw_theme_visible_until'    => array( 'nsw_theme_sanitize_visible_until', __( 'a date written as YYYY-MM-DD', 'nsw-theme' ) ),
+		'_nsw_theme_event_date'       => array( 'nsw_theme_sanitize_visible_until', __( 'a date written as YYYY-MM-DD', 'nsw-theme' ) ),
+		'_nsw_theme_doc_external_url' => array( 'nsw_theme_sanitize_doc_external_url', __( 'a full address starting with http:// or https://', 'nsw-theme' ) ),
+	);
+	foreach ( array_intersect_key( $checks, $meta ) as $key => list( $sanitize, $format ) ) {
+		$value = $meta[ $key ];
+		if ( '' === $value || ( is_string( $value ) && '' !== $sanitize( $value ) ) ) {
+			continue;
+		}
+		return nsw_rest_meta_value_error( $key, $format );
+	}
+	return null;
+}
+
+// The same check for core /wp/v2, after the permission check and before anything is
+// written. A schema on the registered meta would not do: WordPress checks it only after
+// it has saved the post. null is left out: core resets the field with it.
+add_filter(
+	'rest_dispatch_request',
+	function ( $result, $request, $route ) {
+		if ( null !== $result || ! in_array( $request->get_method(), array( 'POST', 'PUT', 'PATCH' ), true ) || ! str_starts_with( $route, '/wp/v2/' ) ) {
+			return $result;
+		}
+		$meta = $request['meta'];
+		return is_array( $meta ) ? nsw_rest_invalid_meta_error( array_filter( $meta, static fn( $value ) => null !== $value ) ) : $result;
+	},
+	10,
+	3
+);
 
 /**
  * Persist validated passthrough meta. Values are sanitized by the registered
@@ -417,6 +497,12 @@ function nsw_rest_content_upsert( WP_REST_Request $request ) {
 		if ( $has_excerpt ) {
 			$update['post_excerpt'] = $excerpt;
 		}
+		// This endpoint never creates drafts: the "Visible until" task or an administrator
+		// returned the item. Sent again, it needs approval again, and the change to pending
+		// sends the administrators the email (inc/editorial.php).
+		if ( 'draft' === $post_status && ! current_user_can( $pto->cap->publish_posts ) ) {
+			$update['post_status'] = 'pending';
+		}
 		$res = wp_update_post( wp_slash( $update ), true );
 		if ( is_wp_error( $res ) ) {
 			$res->add_data( array( 'status' => 500 ) );
@@ -455,16 +541,9 @@ function nsw_rest_content_upsert( WP_REST_Request $request ) {
 		return nsw_rest_response( 'updated', $existing, get_post_status( $existing ), $lang, $external_id );
 	}
 
-	// (b) Not a full editor: may they submit a revision at all?
-	if ( ! current_user_can( 'copy_post', $existing ) ) {
-		return new WP_Error(
-			'nsw_rest_cannot_revise',
-			__( 'You are not allowed to revise this published content.', 'nsw-theme' ),
-			array( 'status' => 403 )
-		);
-	}
-
-	// Revisions plugin required for the pending-revision workflow. The
+	// (b) Not a full editor: the change needs the pending-revision workflow of the
+	// Revisions plugin. Checked before `copy_post`, a right only that plugin gives:
+	// without the plugin everyone would get 403 instead of 501. The
 	// RevisionCreation class is loaded lazily below, so gate on the plugin's
 	// always-present entry symbols rather than the not-yet-required class.
 	if ( ! function_exists( 'rvy_create_revision' ) || ! defined( 'REVISIONARY_FILE' ) ) {
@@ -472,6 +551,15 @@ function nsw_rest_content_upsert( WP_REST_Request $request ) {
 			'nsw_rest_revisions_unavailable',
 			__( 'The revision workflow is unavailable on this site.', 'nsw-theme' ),
 			array( 'status' => 501 )
+		);
+	}
+
+	// May they submit a revision at all?
+	if ( ! current_user_can( 'copy_post', $existing ) ) {
+		return new WP_Error(
+			'nsw_rest_cannot_revise',
+			__( 'You are not allowed to revise this published content.', 'nsw-theme' ),
+			array( 'status' => 403 )
 		);
 	}
 
@@ -544,3 +632,80 @@ function nsw_rest_content_upsert( WP_REST_Request $request ) {
 	nsw_rest_apply_meta( (int) $revision_id, $meta );
 	return nsw_rest_response( 'revision_submitted', $existing, 'pending-revision', $lang, $external_id, (int) $revision_id );
 }
+
+/* --------------------------------------------------------------------------
+ * 7. Application Passwords: content API accounts only.
+ *
+ * The content API signs in with an Application Password, and only content API
+ * accounts may hold one. An administrator marks such an account on the user
+ * screens (inc/hardening.php). It is also not an administrator itself, may
+ * edit at least one of this endpoint's content types, and may neither publish
+ * nor edit published items of any of them, so everything it sends goes through
+ * approval. An account that may edit news items or service guides must also be
+ * an Agency Officer with an assigned agency, so its items take that agency.
+ * Every other account (administrators, ordinary Agency Officers, any role that
+ * can publish, any other role that edits news items or service guides) cannot
+ * create an Application Password, and one it already has stops working: WordPress
+ * applies this filter both when a password is created and on every sign-in with
+ * one.
+ * -------------------------------------------------------------------------- */
+
+/** True if $user is marked as a content API account and has the rights of one. */
+function nsw_rest_is_content_api_account( WP_User $user ): bool {
+	return nsw_rest_has_content_api_mark( (int) $user->ID ) && nsw_rest_has_content_api_rights( $user );
+}
+
+/**
+ * True if the user is marked as a content API account. The migration that marks the
+ * accounts already in use runs when an administrator opens wp-admin; from the deploy
+ * until then an account that already holds an Application Password counts as marked.
+ */
+function nsw_rest_has_content_api_mark( int $user_id ): bool {
+	if ( '1' === (string) get_user_meta( $user_id, NSW_CONTENT_API_META, true ) ) {
+		return true;
+	}
+	return ! in_array( 'content-api-accounts-2026-12', (array) get_option( 'nsw_theme_migrations_done', array() ), true )
+		&& (bool) get_user_meta( $user_id, '_application_passwords', true );
+}
+
+/** True if $user has the rights of a content API account (see above), marked or not. */
+function nsw_rest_has_content_api_rights( WP_User $user ): bool {
+	if ( user_can( $user, 'manage_options' ) ) {
+		return false;
+	}
+	$scoped   = function_exists( 'nsw_agency_scoped_types' ) ? nsw_agency_scoped_types() : array();
+	$can_edit = false;
+	foreach ( nsw_rest_supported_types() as $type ) {
+		$pto = get_post_type_object( $type );
+		if ( ! $pto ) {
+			continue;
+		}
+		$cap = $pto->cap;
+		if ( user_can( $user, $cap->publish_posts )
+			|| ( isset( $cap->edit_published_posts ) && user_can( $user, $cap->edit_published_posts ) ) ) {
+			return false;
+		}
+		if ( ! user_can( $user, $cap->edit_posts ) ) {
+			continue;
+		}
+		// News items and service guides: Agency Officer role with one agency.
+		if ( isset( $scoped[ $type ] )
+			&& ( ! nsw_is_agency_officer( $user ) || '' === nsw_user_agency( (int) $user->ID ) ) ) {
+			return false;
+		}
+		$can_edit = true;
+	}
+	return $can_edit;
+}
+
+add_filter(
+	'wp_is_application_passwords_available_for_user',
+	function ( $available, $user ) {
+		if ( ! $available || ! ( $user instanceof WP_User ) ) {
+			return false;
+		}
+		return nsw_rest_is_content_api_account( $user );
+	},
+	10,
+	2
+);

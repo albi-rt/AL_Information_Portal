@@ -18,7 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	$cat     = ( $terms && ! is_wp_error( $terms ) && ! empty( $terms ) ) ? $terms[0] : null;
 	$author  = (string) get_post_meta( $post_id, '_nsw_theme_author_text', true );
 	if ( '' === $author ) {
-		$author = (string) get_the_author();
+		// The site name, as in the feeds: an account name can be the sign-in name (TSD 2.5.2).
+		$author = (string) get_bloginfo( 'name' );
 	}
 
 	$related_args = array(

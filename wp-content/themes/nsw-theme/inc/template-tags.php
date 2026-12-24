@@ -69,6 +69,8 @@ function nsw_theme_path_slugs(): array {
 		'events'        => array( 'sq' => 'ngjarje', 'en' => 'events' ),
 		'contact'       => array( 'sq' => 'kontakt', 'en' => 'contact' ),
 		'support'       => array( 'sq' => 'suporti', 'en' => 'support' ),
+		'end-user-agreements' => array( 'sq' => 'kushtet-e-perdorimit', 'en' => 'end-user-agreements' ),
+		'privacy-notice'      => array( 'sq' => 'njoftimi-i-privatesise', 'en' => 'privacy-notice' ),
 	);
 }
 
@@ -137,6 +139,23 @@ function nsw_theme_render_news_card( WP_Post $post, string $locale ): void {
 	set_query_var( 'nsw_theme_card_post', $post );
 	set_query_var( 'nsw_theme_card_locale', $locale );
 	get_template_part( 'template-parts/cards/news', 'card' );
+}
+
+/**
+ * The short text in place of the logo of a partner that has none: the usual short name of
+ * the known partners, else the first letters of the name (at most four).
+ */
+function nsw_theme_partner_initials( string $id, string $name ): string {
+	$known = array( 'world-bank' => 'WB', 'cefta' => 'CEFTA', 'ministry-finance' => 'MFE', 'nais' => 'NAIS' );
+	if ( isset( $known[ $id ] ) ) {
+		return $known[ $id ];
+	}
+	preg_match_all( '/\p{L}[\p{L}\p{N}]*/u', $name, $words );
+	$initials = '';
+	foreach ( array_slice( $words[0], 0, 4 ) as $word ) {
+		$initials .= mb_strtoupper( mb_substr( $word, 0, 1 ) );
+	}
+	return $initials;
 }
 
 /**

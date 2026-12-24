@@ -27,7 +27,7 @@ $locale   = nsw_theme_current_locale();
 				$name    = nsw_theme_localized( $partner['name'] ?? '', $locale );
 				$logo    = isset( $partner['logo'] ) ? nsw_theme_asset_url( (string) $partner['logo'] ) : '';
 				$logo_bg = ! empty( $partner['logoBg'] );
-				$color   = $partner['color'] ?? 'var(--muted)';
+				$color   = $partner['color'] ?? '';
 				$id      = (string) ( $partner['id'] ?? '' );
 				?>
 				<div class="partner-tile" data-reveal data-reveal-delay="<?php echo (int) min( $i, 3 ); ?>">
@@ -36,8 +36,8 @@ $locale   = nsw_theme_current_locale();
 							<img src="<?php echo esc_url( $logo ); ?>" alt="<?php echo esc_attr( (string) $name ); ?>" />
 						</div>
 					<?php else :
-						$fallback_text = 'world-bank' === $id ? 'WB' : ( 'cefta' === $id ? 'CEFTA' : ( 'ministry-finance' === $id ? 'MFE' : 'NAIS' ) ); ?>
-						<div class="partner-tile__placeholder" style="background: <?php echo esc_attr( (string) $color ); ?>">
+						$fallback_text = nsw_theme_partner_initials( $id, (string) $name ); ?>
+						<div class="partner-tile__placeholder"<?php echo '' !== (string) $color ? ' style="background: ' . esc_attr( (string) $color ) . '"' : ''; ?>>
 							<?php echo esc_html( $fallback_text ); ?>
 						</div>
 					<?php endif; ?>

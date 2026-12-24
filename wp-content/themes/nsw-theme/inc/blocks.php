@@ -362,16 +362,90 @@ function nsw_theme_block_news_list(): string {
 		}
 		wp_reset_postdata();
 		echo '</div>';
+		$label = nsw_theme_t( 'newsPage.pagination', 'News pages' );
 		the_posts_pagination(
 			array(
-				'mid_size'  => 1,
-				'prev_text' => esc_html( nsw_theme_t( 'common.previous', 'Previous' ) ),
-				'next_text' => esc_html( nsw_theme_t( 'common.next', 'Next' ) ),
+				'mid_size'           => 1,
+				'prev_text'          => esc_html( nsw_theme_t( 'common.previous', 'Previous' ) ),
+				'next_text'          => esc_html( nsw_theme_t( 'common.next', 'Next' ) ),
+				// Hidden heading and name of the page links; WordPress escapes both.
+				'screen_reader_text' => $label,
+				'aria_label'         => $label,
 			)
 		);
 		echo '</div></section>';
+	} elseif ( is_search() ) {
+		echo '<section class="section"><div class="container"><p>'
+			. esc_html( nsw_theme_t( 'searchPage.noResults', 'Nothing was found. Try another search term.' ) )
+			. '</p></div></section>';
 	}
 	return (string) ob_get_clean();
+}
+
+/** Search box of the results page: the core block, with its texts in the page language. */
+function nsw_theme_block_search_form(): string {
+	$text = nsw_theme_t( 'common.search', 'Search' );
+	return do_blocks(
+		'<!-- wp:search ' . serialize_block_attributes(
+			array(
+				'label'      => $text,
+				'showLabel'  => false,
+				'buttonText' => $text,
+			)
+		) . ' /-->'
+	);
+}
+
+/* ---- Heading and browser title of search results and news categories ----
+ * The core Query Title block and the WordPress page titles use the texts of the
+ * WordPress language pack: English without one, other words than the theme with one.
+ */
+
+/** Title of the search results or of a news category, in the page language and not escaped; '' on any other page. */
+function nsw_theme_query_title(): string {
+	// str_replace(), not sprintf(): a wrong placeholder in an edited translation must not stop the page.
+	if ( is_search() ) {
+		return str_replace( '%s', (string) get_search_query( false ), nsw_theme_t( 'searchPage.title', 'Search results for: "%s"' ) );
+	}
+	if ( is_category() ) {
+		$name = (string) ( get_queried_object()->name ?? '' );
+		return str_replace( '%s', translate( $name, 'nsw-theme' ), nsw_theme_t( 'newsPage.categoryTitle', 'Category: %s' ) );
+	}
+	return '';
+}
+
+/** Heading of the search and archive templates. Other archives (month, author) keep the heading of WordPress. */
+function nsw_theme_block_query_title(): string {
+	$title = esc_html( nsw_theme_query_title() );
+	if ( '' === $title && is_archive() ) {
+		$title = wp_kses_post( get_the_archive_title() );
+	}
+	return '' === $title ? '' : '<h1 class="wp-block-query-title">' . $title . '</h1>';
+}
+
+add_filter(
+	'document_title_parts',
+	function ( $parts ) {
+		$title = is_404() ? nsw_theme_t( 'notFound.title', 'Page Not Found' ) : nsw_theme_query_title();
+		if ( '' !== $title ) {
+			$parts['title'] = esc_html( $title );
+		}
+		if ( ! empty( $parts['page'] ) ) {
+			$number        = max( (int) get_query_var( 'paged' ), (int) get_query_var( 'page' ) );
+			$parts['page'] = esc_html( str_replace( '%s', (string) $number, nsw_theme_t( 'common.pageNumber', 'Page %s' ) ) );
+		}
+		return $parts;
+	}
+);
+
+/* ---- Skip link (first element of the header) ---- */
+
+// WordPress puts its own skip link before the theme's, in English when there is no
+// language pack. Unhooking this action is its documented way to turn that off.
+remove_action( 'wp_footer', 'the_block_template_skip_link' );
+
+function nsw_theme_block_skip_link(): string {
+	return '<a class="skip-link screen-reader-text" href="#site-main">' . esc_html( nsw_theme_t( 'common.skipToContent', 'Skip to content' ) ) . '</a>';
 }
 
 /* ---- Primary navigation (per-language) ----
@@ -394,11 +468,47 @@ function nsw_theme_render_block_nav( string $base_slug, string $overlay = 'never
 	if ( ! $nav ) {
 		return '';
 	}
-	return do_blocks( '<!-- wp:navigation {"ref":' . (int) $nav->ID . ',"overlayMenu":"' . esc_attr( $overlay ) . '"} /-->' );
+	$attributes = array(
+		'ref'         => (int) $nav->ID,
+		'overlayMenu' => $overlay,
+	);
+	// Without a label, screen readers get the internal title of the menu ("NSW Primary").
+	$labels = array(
+		'nsw-primary'          => nsw_theme_t( 'nav.mainMenu', 'Main menu' ),
+		'nsw-footer-quick'     => nsw_theme_t( 'footer.quickLinks', 'Quick Links' ),
+		'nsw-footer-resources' => nsw_theme_t( 'footer.resources', 'Resources' ),
+	);
+	if ( isset( $labels[ $base_slug ] ) ) {
+		$attributes['ariaLabel'] = $labels[ $base_slug ];
+	}
+	return do_blocks( '<!-- wp:navigation ' . serialize_block_attributes( $attributes ) . ' /-->' );
 }
 
+/**
+ * The main menu. The open phone menu covers the header, so it also holds the language
+ * switcher and the Login link; main.css shows them only while the menu is open. They
+ * are added as a last item, because WordPress keeps the keyboard focus inside the menu.
+ */
 function nsw_theme_block_primary_nav(): string {
-	return nsw_theme_render_block_nav( 'nsw-primary', 'mobile' );
+	$extras = nsw_theme_block_language_switcher() . nsw_theme_block_login_link();
+	if ( '' === $extras ) {
+		return nsw_theme_render_block_nav( 'nsw-primary', 'mobile' );
+	}
+	$html = '<div class="site-header__menu-extras">' . $extras . '</div>';
+	$add  = static function ( $items ) use ( $html ) {
+		$items[] = array(
+			'blockName'    => 'core/html',
+			'attrs'        => array(),
+			'innerBlocks'  => array(),
+			'innerHTML'    => $html,
+			'innerContent' => array( $html ),
+		);
+		return $items;
+	};
+	add_filter( 'block_core_navigation_render_inner_blocks', $add );
+	$menu = nsw_theme_render_block_nav( 'nsw-primary', 'mobile' );
+	remove_filter( 'block_core_navigation_render_inner_blocks', $add ); // Not in the footer menus.
+	return $menu;
 }
 
 /* ---- Language switcher (SQ | EN pills, active = primary button) ---- */
@@ -520,6 +630,11 @@ add_action(
 			'nsw-theme/news-latest'      => array( 'nsw_theme_block_news_latest', 'NSW Latest News' ),
 			'nsw-theme/partners'         => array( 'nsw_theme_block_partners', 'NSW Partners' ),
 			'nsw-theme/cta'              => array( 'nsw_theme_block_cta', 'NSW Call to Action' ),
+			'nsw-theme/skip-link'        => array( 'nsw_theme_block_skip_link', 'NSW Skip Link' ),
+			'nsw-theme/login-link'       => array( 'nsw_theme_block_login_link', 'NSW Login Link (header)' ),
+			'nsw-theme/legal-links'      => array( 'nsw_theme_block_legal_links', 'NSW Legal Links (footer)' ),
+			'nsw-theme/search-form'      => array( 'nsw_theme_block_search_form', 'NSW Search Form' ),
+			'nsw-theme/query-title'      => array( 'nsw_theme_block_query_title', 'NSW Search and Archive Title' ),
 		);
 		$field_config = nsw_theme_block_fields();
 		foreach ( $blocks as $name => $def ) {

@@ -1,8 +1,8 @@
 <?php
 /**
  * News card. Renders the cover image at the top when one is set (MK-style),
- * otherwise falls back to a gradient banner with the category label. Drives
- * both WP_Post (CPT) and array (bundled JSON fallback) sources.
+ * otherwise falls back to a plain gradient banner (the category is in the badge
+ * below it). Drives both WP_Post (CPT) and array (bundled JSON fallback) sources.
  *
  * @package NSW_Theme
  */
@@ -27,7 +27,7 @@ if ( $post instanceof WP_Post ) {
 	$date     = (string) get_the_date( '', $post );
 	$terms    = get_the_terms( $post->ID, 'category' );
 	$cat_slug = ( $terms && ! is_wp_error( $terms ) ) ? $terms[0]->slug : '';
-	$category = ( $terms && ! is_wp_error( $terms ) ) ? $terms[0]->name : '';
+	$category = ( $terms && ! is_wp_error( $terms ) ) ? translate( $terms[0]->name, 'nsw-theme' ) : '';
 	if ( has_post_thumbnail( $post ) ) {
 		$thumb_url = (string) get_the_post_thumbnail_url( $post, 'nsw-theme-card' );
 	}
@@ -57,8 +57,6 @@ $card_classes = 'news-card' . ( $thumb_url ? ' has-thumb' : '' );
 	<div class="news-card__banner">
 		<?php if ( $thumb_url ) : ?>
 			<img class="news-card__img" src="<?php echo esc_url( $thumb_url ); ?>" alt="" loading="lazy" decoding="async" />
-		<?php else : ?>
-			<span class="news-card__placeholder-label"><?php echo esc_html( $category ); ?></span>
 		<?php endif; ?>
 	</div>
 	<div class="news-card__body">

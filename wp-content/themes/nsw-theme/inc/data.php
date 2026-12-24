@@ -248,7 +248,12 @@ function nsw_theme_get_events(): array {
 			)
 		);
 		foreach ( $posts as $post ) {
-			$events[] = nsw_theme_event_post_to_array( $post );
+			$event = nsw_theme_event_post_to_array( $post );
+			// Undated events are not listed (TSD 2.3.3). The query leaves out events
+			// without the field, but not those with an empty value.
+			if ( '' !== $event['date'] ) {
+				$events[] = $event;
+			}
 		}
 	}
 

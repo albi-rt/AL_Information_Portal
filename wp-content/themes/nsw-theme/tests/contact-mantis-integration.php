@@ -5,15 +5,17 @@
  * shim that performs a genuine HTTP POST. Proves the WordPress-side payload is
  * accepted and parsed correctly end-to-end.
  *
- * Requires a live Mantis. Run:
+ * Requires a live Mantis and an API token; prints SKIP and exits 0 without them. Run:
  *   MANTIS_URL=http://localhost:8090/ MANTIS_TOKEN=<32-char token> \
  *   /opt/homebrew/opt/php/bin/php tests/contact-mantis-integration.php
  */
 if ( ! defined( 'ABSPATH' ) ) { define( 'ABSPATH', __DIR__ . '/' ); }
 
 define( 'NSW_THEME_MANTIS_URL',        getenv( 'MANTIS_URL' )   ?: 'http://localhost:8090/' );
-define( 'NSW_THEME_MANTIS_TOKEN',      getenv( 'MANTIS_TOKEN' ) ?: 'nswaldevtoken0000000000000000000' );
+define( 'NSW_THEME_MANTIS_TOKEN',      (string) getenv( 'MANTIS_TOKEN' ) );
 define( 'NSW_THEME_MANTIS_PROJECT_ID', getenv( 'MANTIS_PROJECT_ID' ) ?: '1' );
+/* No built-in token: without one there is nothing to test, so skip before any request (SDP 6.2). */
+if ( NSW_THEME_MANTIS_TOKEN === '' ) { echo "SKIP: MANTIS_TOKEN is not set\n"; exit( 0 ); }
 
 /* --- Real HTTP shims (curl-backed), WP-compatible shapes --- */
 function apply_filters( $tag, $value ) { return $value; }
@@ -85,7 +87,7 @@ foreach ( ( $issue['custom_fields'] ?? array() ) as $row ) { $cf[ $row['field'][
 check( 'cf Customer Name',   ( $cf['Customer Name']   ?? '' ) === 'Arben Krasniqi' );
 check( 'cf Organization',    ( $cf['Organization']    ?? '' ) === 'Doganat Shqiptare' );
 check( 'cf Relevant Agency mapped to "Customs"', ( $cf['Relevant Agency'] ?? '' ) === 'Customs' );
-check( 'cf Source Channel = Portal', ( $cf['Source Channel'] ?? '' ) === 'Portal' );
+check( 'cf Source Channel = Information Portal', ( $cf['Source Channel'] ?? '' ) === 'Information Portal' );
 check( 'description starts with From: line', strpos( (string) ( $issue['description'] ?? '' ), 'From: Arben Krasniqi <arben@example.al>' ) === 0 );
 
 echo $fails === 0 ? "\nINTEGRATION PASS (ticket #$id)\n" : "\n$fails FAILED\n";

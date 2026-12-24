@@ -2,11 +2,12 @@
 /**
  * Run-once, idempotent data migrations.
  *
- * Definition changes (post types, taxonomies, meta registration, capabilities,
- * hooks, block behavior) are pure code and need NO migration — they take effect
- * the moment the theme deploys. This runner is only for reshaping EXISTING data
- * (backfills, one-time conversions), so such changes ride along with a git
- * deploy and self-apply on production without any DB export/import.
+ * Definition changes (post types, taxonomies, meta registration, capability
+ * names, hooks, block behavior) are pure code and need NO migration — they take
+ * effect the moment the theme deploys. This runner is only for reshaping EXISTING
+ * data (backfills, one-time conversions, granting a new capability to an existing
+ * role, since roles are stored in the database), so such changes ride along with
+ * a git deploy and self-apply on production without any DB export/import.
  *
  * How to add a migration:
  *   1. Add an entry to nsw_theme_migrations() keyed by a unique, stable slug.
@@ -32,8 +33,58 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 function nsw_theme_migrations(): array {
 	return array(
-		'create-services-page-2026-08' => 'nsw_theme_migrate_create_services_page',
+		'create-services-page-2026-08'          => 'nsw_theme_migrate_create_services_page',
+		'admin-caps-agency-partner-faq-2026-11' => 'nsw_theme_migrate_admin_caps_agency_partner_faq',
+		'content-api-accounts-2026-12'          => 'nsw_theme_migrate_mark_content_api_accounts', // inc/hardening.php
+		'albanian-texts-2026-12'                => 'nsw_theme_migrate_seed_albanian_texts',
 	);
+}
+
+/**
+ * The primitive capabilities of the agency, partner and FAQ content types, which
+ * have their own capability types (nsw_agencies, nsw_partners, nsw_faqs; see
+ * inc/post-types.php). These are the names WordPress derives for a capability
+ * type with map_meta_cap, except 'read', which every role already has. The meta
+ * capabilities (edit_nsw_agency, ...) are never granted to a role; WordPress maps
+ * them onto these.
+ *
+ * @return array<int, string>
+ */
+function nsw_theme_agency_partner_faq_caps(): array {
+	$caps = array();
+	foreach ( array( 'nsw_agencies', 'nsw_partners', 'nsw_faqs' ) as $plural ) {
+		foreach ( array( 'edit', 'edit_others', 'edit_private', 'edit_published', 'publish', 'read_private', 'delete', 'delete_others', 'delete_private', 'delete_published' ) as $action ) {
+			$caps[] = $action . '_' . $plural;
+		}
+	}
+	return $caps;
+}
+
+/**
+ * Grant the new agency, partner and FAQ capabilities to the administrator role.
+ *
+ * Until this release these types used the news item ('post') capabilities, so
+ * Agency Officers could edit them (TSD 2.5.2 says they have no access). With
+ * their own capability types nobody holds the new capabilities yet, and without
+ * this grant administrators would lose the Agencies, Partners and FAQ menus.
+ *
+ * Only the administrator role is changed: the Agency Officer role and every other
+ * role are left as they are (roles are Members configuration). Idempotent: a
+ * capability the role already lists, granted or explicitly denied in Members, is
+ * left untouched, so running it again writes nothing. Without an administrator
+ * role there is nothing to grant and it returns quietly.
+ */
+function nsw_theme_migrate_admin_caps_agency_partner_faq(): void {
+	$role = get_role( 'administrator' );
+	if ( ! $role ) {
+		return;
+	}
+	$current = (array) $role->capabilities;
+	foreach ( nsw_theme_agency_partner_faq_caps() as $cap ) {
+		if ( ! array_key_exists( $cap, $current ) ) {
+			$role->add_cap( $cap );
+		}
+	}
 }
 
 /**
@@ -46,7 +97,10 @@ function nsw_theme_migrations(): array {
  * per language (the block itself is language-agnostic; it queries the active
  * language's services). Idempotent: an existing page at the slug is reused, never
  * duplicated (and self-healed onto the page-plain template if it lacks it), and
- * the translation link is re-saved harmlessly.
+ * the translation link is re-saved harmlessly. A page that cannot be created is
+ * reported at the end, so that the runner logs it and tries again on the next load.
+ *
+ * @throws RuntimeException When a page could not be created.
  */
 function nsw_theme_migrate_create_services_page(): void {
 	$pages = array(
@@ -62,7 +116,8 @@ function nsw_theme_migrate_create_services_page(): void {
 		),
 	);
 
-	$ids = array();
+	$ids    = array();
+	$failed = array();
 	foreach ( $pages as $lang => $def ) {
 		$existing = get_page_by_path( $def['slug'] );
 		if ( $existing instanceof WP_Post ) {
@@ -86,6 +141,7 @@ function nsw_theme_migrate_create_services_page(): void {
 				true
 			);
 			if ( is_wp_error( $page_id ) || ! $page_id ) {
+				$failed[] = '"' . $def['slug'] . '"' . ( is_wp_error( $page_id ) ? ' (' . $page_id->get_error_message() . ')' : '' );
 				continue;
 			}
 			$page_id = (int) $page_id;
@@ -98,6 +154,39 @@ function nsw_theme_migrate_create_services_page(): void {
 
 	if ( count( $ids ) === count( $pages ) && function_exists( 'pll_save_post_translations' ) ) {
 		pll_save_post_translations( $ids );
+	}
+	if ( $failed ) {
+		throw new RuntimeException( 'could not create the page ' . implode( ' and ', $failed ) );
+	}
+}
+
+/**
+ * Store the Albanian translations delivered with the theme (languages/seed-sq.php) in
+ * Polylang. Only a text without a translation, or stored with the English text as its
+ * translation, gets one: what an administrator translated under Languages →
+ * Translations is never changed. Idempotent: a second run finds nothing to add.
+ *
+ * @throws RuntimeException When Polylang or its Albanian language is not available.
+ */
+function nsw_theme_migrate_seed_albanian_texts(): void {
+	$polylang = ( function_exists( 'PLL' ) && class_exists( 'PLL_MO' ) ) ? PLL() : null;
+	$albanian = $polylang ? $polylang->model->get_language( 'sq' ) : null;
+	if ( ! $albanian ) {
+		throw new RuntimeException( 'Polylang or its Albanian language (sq) is not available' );
+	}
+
+	$mo = new PLL_MO();
+	$mo->import_from_db( $albanian );
+	$added = false;
+	foreach ( require NSW_THEME_DIR . 'languages/seed-sq.php' as $english => $text ) {
+		if ( ! in_array( $mo->translate( $english ), array( '', $english ), true ) ) {
+			continue;
+		}
+		$mo->add_entry( $mo->make_entry( $english, $text ) );
+		$added = true;
+	}
+	if ( $added ) {
+		$mo->export_to_db( $albanian );
 	}
 }
 

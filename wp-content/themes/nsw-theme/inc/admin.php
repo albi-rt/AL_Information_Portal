@@ -1,7 +1,6 @@
 <?php
 /**
  * Admin tweaks:
- *  - Contact-form recipient setting under Settings → General.
  *  - Custom list-table columns for Events and Documents (surface meta fields).
  *  - Friendly dashboard widget for Agency users.
  *
@@ -11,36 +10,6 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-
-/* --------------------------------------------------------------------------
- * Contact-form recipient setting (Settings → General).
- * -------------------------------------------------------------------------- */
-
-add_action(
-	'admin_init',
-	function () {
-		register_setting(
-			'general',
-			'nsw_theme_contact_email',
-			array(
-				'type'              => 'string',
-				'sanitize_callback' => 'sanitize_email',
-				'default'           => get_option( 'admin_email' ),
-			)
-		);
-
-		add_settings_field(
-			'nsw_theme_contact_email',
-			__( 'NSW contact form recipient', 'nsw-theme' ),
-			function () {
-				$value = (string) get_option( 'nsw_theme_contact_email', get_option( 'admin_email' ) );
-				echo '<input type="email" class="regular-text" name="nsw_theme_contact_email" value="' . esc_attr( $value ) . '" />';
-				echo '<p class="description">' . esc_html__( 'Where the contact-form submissions are emailed.', 'nsw-theme' ) . '</p>';
-			},
-			'general'
-		);
-	}
-);
 
 /* --------------------------------------------------------------------------
  * Event admin columns: surface date / location / type.
