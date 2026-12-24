@@ -72,7 +72,9 @@ function nsw_theme_handle_contact( WP_REST_Request $request ) {
     );
 
     foreach ( array( 'fullName', 'email', 'category', 'subject', 'message' ) as $required ) {
-        if ( '' === trim( (string) $data[ $required ] ) ) {
+        // Cleaning empties some addresses that are not valid: those get the email message below, not this one.
+        $value = 'email' === $required ? ( $params['email'] ?? '' ) : $data[ $required ];
+        if ( '' === trim( (string) $value ) ) {
             return new WP_Error( 'nsw_theme_missing', __( 'Missing required fields.', 'nsw-theme' ), array( 'status' => 400 ) );
         }
     }
