@@ -605,6 +605,37 @@ final class ContactFormTest extends TestCase {
 		$this->assertSame( array(), $this->tickets );
 	}
 
+	/**
+	 * Source: TSD 2.4.3, 422 email not valid after cleaning. WordPress empties an address whose
+	 * domain has no dot; an address of 207 characters, cut to 200, ends in "@exam".
+	 */
+	#[TestDox('An email address that is empty after cleaning is refused as not valid (status 422), not as missing')]
+	public function test_email_emptied_by_cleaning_is_invalid(): void {
+		$this->stub_wordpress();
+		$this->help_desk_configured();
+		Functions\when( 'sanitize_email' )->alias(
+			static fn( $email ) => preg_match( '/@[^@.]+\.[^@]+$/', (string) $email ) ? (string) $email : ''
+		);
+
+		$result = nsw_theme_handle_contact( $this->request( $this->fields( array( 'email' => str_repeat( 'a', 195 ) . '@example.com' ) ) ) );
+
+		$this->assertRefused( $result, 'nsw_theme_bad_email', 422 );
+		$this->assertSame( 'Please enter a valid email.', $result->get_error_message() );
+		$this->assertSame( array(), $this->tickets );
+	}
+
+	/** Source: TSD 2.4.3, 400 missing fields. An address of spaces only is an empty field. */
+	#[TestDox('An email address of spaces only is still refused as missing (status 400)')]
+	public function test_blank_email_is_missing(): void {
+		$this->stub_wordpress();
+		$this->help_desk_configured();
+
+		$result = nsw_theme_handle_contact( $this->request( $this->fields( array( 'email' => '   ' ) ) ) );
+
+		$this->assertRefused( $result, 'nsw_theme_missing', 400 );
+		$this->assertSame( array(), $this->tickets );
+	}
+
 	/* ----------------------------------------------------------- short texts */
 
 	/** Source: TSD 2.4.3, 400 ... too short fields; the minimum of 3 characters is theme behaviour, not specified in the TSD. */
