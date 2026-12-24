@@ -27,7 +27,7 @@ $type        = (string) ( $event['type'] ?? '' );
 $date_raw    = (string) ( $event['date'] ?? '' );
 $time        = (string) ( $event['time'] ?? '' );
 $ts          = $date_raw ? strtotime( $date_raw ) : 0;
-$month       = $ts ? strtoupper( date_i18n( 'M', $ts ) ) : '';
+$month       = $ts ? mb_strtoupper( date_i18n( 'M', $ts ), 'UTF-8' ) : '';
 $day         = $ts ? date_i18n( 'j', $ts ) : '';
 $image       = (string) ( $event['image'] ?? '' );
 if ( $image && ! preg_match( '#^https?://#', $image ) ) {
@@ -38,6 +38,7 @@ $type_labels = array(
 	'workshop'   => nsw_theme_t( 'eventsPage.workshop', 'Workshop' ),
 	'conference' => nsw_theme_t( 'eventsPage.conference', 'Conference' ),
 	'training'   => nsw_theme_t( 'eventsPage.training', 'Training' ),
+	'meeting'    => nsw_theme_t( 'eventsPage.meeting', 'Meeting' ),
 );
 $type_label = $type_labels[ $type ] ?? ucfirst( $type );
 ?>

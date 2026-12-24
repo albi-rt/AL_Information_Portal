@@ -71,7 +71,8 @@ $coming_soon_label = nsw_theme_t( 'common.comingSoon', 'Coming Soon' );
 					   in-browser, and `download` only works same-origin anyway). Uploaded
 					   files go through the same-origin `download` attribute so the browser
 					   saves them directly. */
-					$is_external = $url && ! preg_match( '#^/|wp-content/uploads/#', $url ) && false === strpos( $url, home_url() );
+					$url_host    = (string) wp_parse_url( $url, PHP_URL_HOST );
+					$is_external = '' !== $url_host && 0 !== strcasecmp( $url_host, (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
 					?>
 					<div class="card doc-card" data-reveal data-reveal-delay="<?php echo (int) min( $i, 3 ); ?>">
 						<div class="doc-card__head">

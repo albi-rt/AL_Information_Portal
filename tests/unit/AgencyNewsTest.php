@@ -517,6 +517,50 @@ final class AgencyNewsTest extends TestCase {
 		);
 	}
 
+	/** The theme's answer to a permitted WordPress REST request, before WordPress handles it (null: WordPress goes on). */
+	private function rest_dispatch( string $method, string $route, array $params, mixed $earlier = null ): mixed {
+		$request = new \WP_REST_Request( $method, $route );
+		$request->set_body_params( $params );
+		return ( $this->theme_callback( 'rest_dispatch_request' ) )( $earlier, $request, $route, array() );
+	}
+
+	/** Source: TSD 2.5.2, "no agency can be set or changed through the REST or content API". */
+	#[TestDox('A request to the WordPress REST API that sends an agency for an item is refused as invalid input (status 400) before anything is saved')]
+	public function test_rest_refuses_agency_in_request(): void {
+		$routes = array(
+			array( 'POST', '/wp/v2/posts', '_nsw_news_agency' ),
+			array( 'POST', '/wp/v2/posts/(?P<id>[\d]+)', '_nsw_news_agency' ),
+			array( 'PUT', '/wp/v2/posts/(?P<id>[\d]+)', '_nsw_news_agency' ),
+			array( 'PATCH', '/wp/v2/posts/(?P<id>[\d]+)', '_nsw_news_agency' ),
+			array( 'POST', '/wp/v2/posts/(?P<id>[\d]+)/autosaves', '_nsw_news_agency' ),
+			array( 'POST', '/wp/v2/nsw_service', '_nsw_service_agency' ),
+			array( 'POST', '/wp/v2/nsw_service/(?P<id>[\d]+)', '_nsw_service_agency' ),
+		);
+		foreach ( $routes as [ $method, $route, $key ] ) {
+			foreach ( array( self::FOOD, '', null ) as $value ) {
+				$result = $this->rest_dispatch( $method, $route, array( 'title' => 'Hello', 'meta' => array( 'footnotes' => '', $key => $value ) ) );
+
+				$this->assertInstanceOf( \WP_Error::class, $result, "$method $route" );
+				$this->assertSame( 'nsw_rest_agency_not_allowed', $result->get_error_code() );
+				$this->assertSame( array( 'status' => 400 ), $result->get_error_data() );
+				$this->assertStringContainsString( $key, $result->get_error_message() );
+			}
+		}
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('Requests without an agency, as the block editor sends them, reading requests and the content API with its own check are left alone')]
+	public function test_rest_requests_without_agency_left_alone(): void {
+		$agency = array( 'meta' => array( '_nsw_news_agency' => self::FOOD ) );
+
+		$this->assertNull( $this->rest_dispatch( 'POST', '/wp/v2/posts', array( 'title' => 'Hello' ) ) );
+		$this->assertNull( $this->rest_dispatch( 'POST', '/wp/v2/posts', array( 'meta' => array( 'footnotes' => '' ) ) ) );
+		$this->assertNull( $this->rest_dispatch( 'POST', '/wp/v2/posts', array( 'meta' => 'x' ) ) );
+		$this->assertNull( $this->rest_dispatch( 'GET', '/wp/v2/posts', $agency ) );
+		$this->assertNull( $this->rest_dispatch( 'POST', '/nsw-theme/v1/content', $agency ) );
+		$this->assertSame( 'earlier', $this->rest_dispatch( 'POST', '/wp/v2/posts', array(), 'earlier' ) );
+	}
+
 	/* --------------------------------------------------------- a user's agency */
 
 	/** Source: TSD 2.3.3, "_nsw_agency String (agency id) ... User's agency". */

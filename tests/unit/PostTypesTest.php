@@ -12,8 +12,7 @@
  * WordPress is not running: the registrations the file makes when WordPress starts
  * are captured and checked. Expected behaviour comes from the Information Portal
  * Technical Specification (TSD), sections 2.2, 2.3 and 2.5, and the Software
- * Development Package (SDP), section 5.6. Where today's code differs from the TSD,
- * the test expects the TSD and is in the group "tsd-difference".
+ * Development Package (SDP), section 5.6.
  */
 
 declare(strict_types=1);
@@ -21,7 +20,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestDox;
 
 final class PostTypesTest extends TestCase {
@@ -379,7 +377,6 @@ final class PostTypesTest extends TestCase {
 	 * Source: TSD 2.2.3, "Content is managed in wp-admin"; TSD 2.5.4, revisions keep
 	 * "title, content and excerpt (news items, pages, service guides)".
 	 */
-	#[Group('tsd-difference')]
 	#[TestDox('Pages have a short description field, so that it can be edited and kept in revisions')]
 	public function test_pages_have_an_excerpt(): void {
 		$this->run_init();
@@ -602,7 +599,6 @@ final class PostTypesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "_nsw_theme_visible_until", "Last visible day of a document or service guide". */
-	#[Group('tsd-difference')]
 	#[TestDox('Documents and service guides have a "Visible until" date field')]
 	public function test_visible_until_field(): void {
 		$this->run_init();
@@ -620,11 +616,11 @@ final class PostTypesTest extends TestCase {
 	public function test_fields_refused_without_edit_rights(): void {
 		$this->run_init();
 		list( $answers, $asked ) = $this->ask_every_field( false );
-		$this->assertCount( 23, $answers );
+		$this->assertCount( 25, $answers );
 		foreach ( $answers as $field => $answer ) {
 			$this->assertFalse( $answer, $field );
 		}
-		$this->assertCount( 23, $asked, 'Every field must check the user\'s rights' );
+		$this->assertCount( 25, $asked, 'Every field must check the user\'s rights' );
 		foreach ( $asked as $capability ) {
 			$this->assertStringStartsWith( 'edit_', $capability, 'The right checked must be an edit right' );
 		}
@@ -635,7 +631,7 @@ final class PostTypesTest extends TestCase {
 	public function test_fields_allowed_with_edit_rights(): void {
 		$this->run_init();
 		list( $answers ) = $this->ask_every_field( true );
-		$this->assertCount( 23, $answers );
+		$this->assertCount( 25, $answers );
 		foreach ( $answers as $field => $answer ) {
 			$this->assertTrue( $answer, $field );
 		}
@@ -652,7 +648,7 @@ final class PostTypesTest extends TestCase {
 				++$checked;
 			}
 		}
-		$this->assertSame( 23, $checked );
+		$this->assertSame( 25, $checked );
 	}
 
 	/** Source: TSD 2.5.2, "The theme sanitises input". */
@@ -661,13 +657,64 @@ final class PostTypesTest extends TestCase {
 		$this->run_init();
 		$one_line = array(
 			'nsw_event'    => array( '_nsw_theme_event_date', '_nsw_theme_event_time', '_nsw_theme_event_location', '_nsw_theme_event_type' ),
-			'nsw_document' => array( '_nsw_theme_doc_external_url', '_nsw_theme_doc_file_type', '_nsw_theme_doc_size' ),
+			'nsw_document' => array( '_nsw_theme_doc_file_type', '_nsw_theme_doc_size' ),
 			'nsw_agency'   => array( '_nsw_theme_agency_id', '_nsw_theme_agency_abbr', '_nsw_theme_agency_name', '_nsw_theme_agency_color', '_nsw_theme_agency_website' ),
 			'nsw_partner'  => array( '_nsw_theme_partner_id', '_nsw_theme_partner_type', '_nsw_theme_partner_name', '_nsw_theme_partner_color', '_nsw_theme_partner_website', '_nsw_theme_partner_logo_bg' ),
 		);
 		foreach ( $one_line as $type => $keys ) {
 			foreach ( $keys as $key ) {
 				$this->assertSame( 'sanitize_text_field', $this->meta[ $type ][ $key ]['sanitize_callback'], "$type $key" );
+			}
+		}
+	}
+
+	/** Source: TSD 2.3.3, agency and partner "texts"; test case TC-FT-254. */
+	#[TestDox('Descriptions and the document list of an agency keep their line breaks when they are saved')]
+	public function test_multi_line_fields_keep_line_breaks(): void {
+		$this->run_init();
+		$this->assertSame( 'sanitize_textarea_field', $this->meta['nsw_agency']['_nsw_theme_agency_docs']['sanitize_callback'] );
+		$this->assertSame( 'sanitize_textarea_field', $this->meta['nsw_agency']['_nsw_theme_agency_desc']['sanitize_callback'] );
+		$this->assertSame( 'sanitize_textarea_field', $this->meta['nsw_partner']['_nsw_theme_partner_desc']['sanitize_callback'] );
+	}
+
+	/* -------------------------------------------- external address of a document */
+
+	/** Source: TSD 2.3.3, "Document media item, or external URL"; TSD 2.5.2, "The theme sanitises input". */
+	#[TestDox('The external address of a document must be a full http or https address, and encoded characters in it are kept')]
+	public function test_external_address_cleaned(): void {
+		$this->run_init();
+		$clean = $this->meta['nsw_document']['_nsw_theme_doc_external_url']['sanitize_callback'];
+		$this->assertIsCallable( $clean );
+		$asked = array();
+		Functions\when( 'esc_url_raw' )->alias(
+			static function ( $url, $protocols = null ) use ( &$asked ) {
+				$asked[] = $protocols;
+				return $url;
+			}
+		);
+		$this->assertSame( 'https://example.org/', $clean( ' https://example.org/ ' ) );
+		$this->assertSame( 'http://example.org/Udh%C3%ABzues%20IPT.pdf', $clean( 'http://example.org/Udh%C3%ABzues%20IPT.pdf' ) );
+		// WordPress lets relative addresses through its own check.
+		foreach ( array( '', 'https://', '/dokumenta/', '#top', 'ftp://example.org/a.pdf', array( 'https://example.org/' ) ) as $refused ) {
+			$this->assertSame( '', $clean( $refused ) );
+		}
+		$this->assertSame( array( array( 'http', 'https' ) ), array_values( array_unique( $asked, SORT_REGULAR ) ) );
+	}
+
+	/* -------------------------------------------------------------- visible until */
+
+	/** Source: TSD 2.3.3, "_nsw_theme_visible_until YYYY-MM-DD, Optional". */
+	#[TestDox('The Visible until field keeps only a real calendar date written as YYYY-MM-DD')]
+	public function test_visible_until_keeps_only_real_dates(): void {
+		$this->run_init();
+		foreach ( array( 'nsw_document', 'nsw_service' ) as $type ) {
+			$clean = $this->meta[ $type ]['_nsw_theme_visible_until']['sanitize_callback'];
+			foreach ( array( '2026-12-31', '2028-02-29', ' 2026-12-31 ' ) as $date ) {
+				// WordPress also passes the field key, the object type and the content type.
+				$this->assertSame( trim( $date ), $clean( $date, '_nsw_theme_visible_until', 'post', $type ) );
+			}
+			foreach ( array( '', null, false, '2026-02-29', '2026-13-01', '2026-00-10', '0000-00-00', '2026-1-5', '31/12/2026', '20261231', '2026-12-31 10:00', "2026-12-31\n2027-01-01", 'nesër', array( '2026-12-31' ) ) as $other ) {
+				$this->assertSame( '', $clean( $other ), var_export( $other, true ) );
 			}
 		}
 	}
@@ -777,6 +824,13 @@ final class PostTypesTest extends TestCase {
 		) {
 			$this->assertNotContains( $key, $copied );
 		}
+	}
+
+	/** Source: TSD 2.2, the list of copied fields does not name "Visible until". */
+	#[TestDox('The Visible until date is set for each language version and is not copied')]
+	public function test_visible_until_not_copied(): void {
+		$filter = $this->registrations( 'pll_copy_post_metas' )[0]['callback'];
+		$this->assertNotContains( '_nsw_theme_visible_until', $filter( array() ) );
 	}
 
 	/** Source: theme behaviour, not specified in the TSD. */

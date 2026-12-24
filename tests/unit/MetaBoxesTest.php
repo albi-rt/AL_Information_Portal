@@ -16,10 +16,9 @@
  * Expected behaviour comes from the Information Portal Technical Specification (TSD),
  * sections 2.1 (main functions), 2.2.1 (components), 2.2.2 (workflow), 2.3.3 (data
  * dictionary) and 2.5.2 (access control), and from the Software Development Package
- * (SDP) 3.1. Where today's code differs from the TSD, the test expects the TSD and is
- * in the group "tsd-difference". Those tests look for the field on the whole edit
- * screen of the content type (every box this file adds there) and send the whole form
- * back, so they do not depend on which box the missing field is later put in.
+ * (SDP) 3.1. The tests of the external address and of the "Visible until" date look for
+ * the field on the whole edit screen of the content type (every box this file adds
+ * there) and send the whole form back, so they do not depend on which box it is in.
  */
 
 declare(strict_types=1);
@@ -28,7 +27,6 @@ namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -687,9 +685,9 @@ final class MetaBoxesTest extends TestCase {
 		nsw_theme_save_service_meta( self::POST_ID, $this->post( 'nsw_service' ) );
 		$this->submit( 'nsw_theme_service_meta', array() );
 		nsw_theme_save_service_meta( self::POST_ID, $this->post( 'nsw_service' ) );
-		$this->assertSame( array(), $this->saved );
-		// Once for each of the two saves. Other optional fields of the guide may be removed too.
-		$this->assertCount( 2, array_keys( $this->deleted, '_nsw_theme_service_type', true ) );
+		// Stored empty, not deleted: PublishPress Revisions does not carry a deletion over on approval.
+		$this->assertSame( array( '_nsw_theme_service_type' => '' ), $this->saved );
+		$this->assertNotContains( '_nsw_theme_service_type', $this->deleted );
 	}
 
 	/* ------------------------------------------------------------------ documents */
@@ -772,7 +770,6 @@ final class MetaBoxesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "Document media item, or external URL"; TSD 2.2.1, content types provide the wp-admin edit screens. */
-	#[Group('tsd-difference')]
 	#[TestDox('A document has a field for an external address that shows the saved address')]
 	public function test_document_box_shows_external_url(): void {
 		$this->stub_render_functions( array( '_nsw_theme_doc_external_url' => 'https://docs.example.com/export-guide.pdf' ) );
@@ -785,7 +782,6 @@ final class MetaBoxesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "Document media item, or external URL"; TSD 2.2.1, content types provide the wp-admin edit screens. */
-	#[Group('tsd-difference')]
 	#[TestDox('An external address entered for a document is saved')]
 	public function test_document_external_url_saved(): void {
 		$this->stub_render_functions( array( '_nsw_theme_doc_external_url' => 'https://docs.example.com/export-guide.pdf' ) );
@@ -802,7 +798,6 @@ final class MetaBoxesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.2.2, "Service guides (procedures, fees) and documents have an optional “Visible until” date"; TSD 2.1, wp-admin: "“Visible until” date". */
-	#[Group('tsd-difference')]
 	#[TestDox('A document has a Visible until field that shows the saved date')]
 	public function test_document_box_shows_visible_until(): void {
 		$this->stub_render_functions( array( '_nsw_theme_visible_until' => '2026-12-31' ) );
@@ -813,7 +808,6 @@ final class MetaBoxesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "_nsw_theme_visible_until YYYY-MM-DD ... Last visible day of a document or service guide". */
-	#[Group('tsd-difference')]
 	#[TestDox('A Visible until date entered for a document is saved')]
 	public function test_document_visible_until_saved(): void {
 		$this->stub_render_functions( array( '_nsw_theme_visible_until' => '2026-12-31' ) );
@@ -830,7 +824,6 @@ final class MetaBoxesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.2.2, "Service guides (procedures, fees) and documents have an optional “Visible until” date"; TSD 2.1, wp-admin: "“Visible until” date". */
-	#[Group('tsd-difference')]
 	#[TestDox('A service guide has a Visible until field that shows the saved date')]
 	public function test_service_box_shows_visible_until(): void {
 		$this->stub_render_functions( array( '_nsw_theme_visible_until' => '2026-12-31' ) );
@@ -841,7 +834,6 @@ final class MetaBoxesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "_nsw_theme_visible_until YYYY-MM-DD ... Last visible day of a document or service guide". */
-	#[Group('tsd-difference')]
 	#[TestDox('A Visible until date entered for a service guide is saved')]
 	public function test_service_visible_until_saved(): void {
 		$this->stub_render_functions( array( '_nsw_theme_visible_until' => '2026-12-31' ) );
@@ -855,6 +847,79 @@ final class MetaBoxesTest extends TestCase {
 		$_POST = $this->form_data( $html, array( $field => '2027-01-15' ) );
 		$this->save_edit_screen( 'nsw_service', $post );
 		$this->assertSame( '2027-01-15', $this->saved['_nsw_theme_visible_until'] ?? null );
+	}
+
+	/** The two content types with a Visible until date: type, save step, security token action. */
+	public static function types_with_visible_until(): array {
+		return array(
+			'document'      => array( 'a document', 'nsw_document', 'nsw_theme_save_document_meta', 'nsw_theme_document_meta' ),
+			'service guide' => array( 'a service guide', 'nsw_service', 'nsw_theme_save_service_meta', 'nsw_theme_service_meta' ),
+		);
+	}
+
+	/** Source: TSD 2.3.3, "_nsw_theme_visible_until", "Optional". */
+	#[DataProvider('types_with_visible_until')]
+	#[TestDox('Emptying the Visible until date of $label stores an empty value, which PublishPress Revisions copies to the live item on approval (a removed field it does not)')]
+	public function test_empty_visible_until_removed( string $label, string $type, string $save, string $action ): void {
+		$this->stub_save_functions();
+		$this->submit( $action, array( 'nsw_theme_visible_until' => '' ) );
+		$save( self::POST_ID, $this->post( $type ) );
+		$this->assertSame( '', $this->saved['_nsw_theme_visible_until'] ?? null );
+		$this->assertNotContains( '_nsw_theme_visible_until', $this->deleted );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[DataProvider('types_with_visible_until')]
+	#[TestDox('The Visible until date of $label stays as it is when the form does not send the field or sends something that is not a date')]
+	public function test_visible_until_kept_without_a_usable_value( string $label, string $type, string $save, string $action ): void {
+		$this->stub_save_functions();
+		foreach ( array( array(), array( 'nsw_theme_visible_until' => '2026-02-30' ), array( 'nsw_theme_visible_until' => array( '2026-12-31' ) ) ) as $fields ) {
+			$this->submit( $action, $fields );
+			$save( self::POST_ID, $this->post( $type ) );
+		}
+		$this->assertArrayNotHasKey( '_nsw_theme_visible_until', $this->saved );
+		$this->assertNotContains( '_nsw_theme_visible_until', $this->deleted );
+	}
+
+	/** Source: TSD 2.3.3, "Last visible day of a document or service guide". */
+	#[DataProvider('types_with_visible_until')]
+	#[TestDox('The Visible until field of $label is a date field with a line of help')]
+	public function test_visible_until_is_a_date_field( string $label, string $type ): void {
+		$this->stub_render_functions();
+		$this->stub_operation_type_labels();
+		Functions\when( 'wp_enqueue_media' )->justReturn( null );
+		$html  = $this->render_edit_screen( $type, $this->post( $type ) );
+		$field = $this->input( $html, 'nsw_theme_visible_until' );
+		$this->assertSame( array( 'date', '' ), array( $field['type'], $field['value'] ) );
+		$this->assertStringContainsString( 'Last day this item is public.', $html );
+	}
+
+	/** Source: TSD 2.3.3, "Document media item, or external URL". */
+	#[TestDox('The external address field is an address field, and its help says that an attached file is used first')]
+	public function test_external_url_field_help(): void {
+		$this->stub_render_functions();
+		Functions\when( 'wp_enqueue_media' )->justReturn( null );
+		$html  = $this->render( 'nsw_theme_render_document_meta_box', $this->post( 'nsw_document' ) );
+		$field = $this->input( $html, 'nsw_theme_doc_external_url' );
+		$this->assertSame( array( 'url', '' ), array( $field['type'], $field['value'] ) );
+		$this->assertStringContainsString( 'Used only when no file is attached.', $html );
+	}
+
+	/** Source: TSD 2.5.2, "The theme sanitises input". */
+	#[TestDox('An emptied or refused external address is stored as an empty value, which PublishPress Revisions copies on approval, and it stays as it is when the form does not send the field')]
+	public function test_external_url_removed_or_kept(): void {
+		$this->stub_save_functions();
+		$this->submit( 'nsw_theme_document_meta', array() );
+		nsw_theme_save_document_meta( self::POST_ID, $this->post( 'nsw_document' ) );
+		$this->assertArrayNotHasKey( '_nsw_theme_doc_external_url', $this->saved );
+
+		foreach ( array( '', 'ftp://example.org/a.pdf', '/dokumenta/' ) as $address ) {
+			unset( $this->saved['_nsw_theme_doc_external_url'] );
+			$this->submit( 'nsw_theme_document_meta', array( 'nsw_theme_doc_external_url' => $address ) );
+			nsw_theme_save_document_meta( self::POST_ID, $this->post( 'nsw_document' ) );
+			$this->assertSame( '', $this->saved['_nsw_theme_doc_external_url'] ?? null, $address );
+		}
+		$this->assertNotContains( '_nsw_theme_doc_external_url', $this->deleted );
 	}
 
 	/* ------------------------------------------------------------------- agencies */

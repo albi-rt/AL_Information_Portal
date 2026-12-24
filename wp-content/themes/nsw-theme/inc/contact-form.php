@@ -99,12 +99,11 @@ function nsw_theme_handle_contact( WP_REST_Request $request ) {
         $ref = $issue['id'] ? 'NSWAL-' . $issue['id'] : '';
 
         if ( $ref ) {
-            try {
-                if ( ! nsw_theme_contact_send_confirmation_email( $data, $ref ) ) {
-                    error_log( 'NSW Theme contact: confirmation email failed (non-fatal): the mail server did not accept the email for ' . $ref . '.' );
-                }
-            } catch ( \Throwable $e ) {
-                error_log( 'NSW Theme contact: confirmation email failed (non-fatal): ' . $e->getMessage() );
+            $error = nsw_theme_contact_mail_error( function () use ( $data, $ref ) {
+                return nsw_theme_contact_send_confirmation_email( $data, $ref );
+            } );
+            if ( null !== $error ) {
+                error_log( 'NSW Theme contact: confirmation email failed (non-fatal): the mail server did not accept the email for ' . $ref . '.' . $error );
             }
         }
         return new WP_REST_Response( array( 'success' => true, 'ticket' => $ref, 'message' => __( 'Message sent.', 'nsw-theme' ) ), 200 );
@@ -112,11 +111,77 @@ function nsw_theme_handle_contact( WP_REST_Request $request ) {
 
     // Fallback: email the admin when Mantis isn't configured (demo/staging).
     $attachments = $attachment ? array( $attachment['name'] => $attachment['path'] ) : array();
-    if ( ! nsw_theme_contact_send_admin_notification( $data, $attachments ) ) {
-        error_log( 'NSW Theme contact: email to the administrator failed (Help Desk not configured): the mail server did not accept it.' );
+    $error       = nsw_theme_contact_mail_error( function () use ( $data, $attachments ) {
+        return nsw_theme_contact_send_admin_notification( $data, $attachments );
+    } );
+    if ( null !== $error ) {
+        error_log( 'NSW Theme contact: email to the administrator failed (Help Desk not configured): the mail server did not accept it.' . $error );
         return new WP_Error( 'nsw_theme_mail_failed', __( 'Could not send the message. Please try again later.', 'nsw-theme' ), array( 'status' => 500 ) );
     }
     return new WP_REST_Response( array( 'success' => true, 'message' => __( 'Message sent.', 'nsw-theme' ) ), 200 );
+}
+
+/* ---- Page language ------------------------------------------------------- */
+
+/**
+ * The form sends the language of its page as `lang`: a REST request has no page
+ * language of its own. Polylang makes `lang` the language of the request, so the
+ * answers and the confirmation email follow it (any other value: Albanian).
+ */
+add_filter( 'render_block_nsw-theme/contact-form', function ( $html ) {
+    $field = '<input type="hidden" name="lang" value="' . esc_attr( nsw_theme_current_locale() ) . '" />';
+    return preg_replace( '/<form\b[^>]*\bdata-contact-form\b[^>]*>/', '$0' . $field, (string) $html, 1 ) ?? $html;
+} );
+
+/**
+ * WordPress checks the required fields and the email format before the handler runs
+ * and answers with a technical English text ("Invalid parameter(s): email"). Show the
+ * message of the form instead, in the language of the page.
+ */
+add_filter( 'rest_request_before_callbacks', function ( $response, $handler, $request ) {
+    if ( ! is_wp_error( $response ) || ! $request instanceof WP_REST_Request || '/nsw-theme/v1/contact' !== $request->get_route() ) {
+        return $response;
+    }
+    $code = $response->get_error_code();
+    $data = $response->get_error_data();
+    if ( 'rest_missing_callback_param' === $code ) {
+        return new WP_Error( $code, __( 'Missing required fields.', 'nsw-theme' ), $data );
+    }
+    if ( 'rest_invalid_param' === $code && isset( $data['params']['email'] ) ) {
+        return new WP_Error( $code, __( 'Please enter a valid email.', 'nsw-theme' ), $data );
+    }
+    return $response;
+}, 10, 3 );
+
+/* ---- Mail errors --------------------------------------------------------- */
+
+/**
+ * Runs $send (a function that sends one email). Null when the mail server accepted the
+ * email, else the mail error as the end of a log line ('' when WordPress gave none).
+ */
+function nsw_theme_contact_mail_error( callable $send ): ?string {
+    $error   = '';
+    $capture = function ( $failure ) use ( &$error ) {
+        if ( $failure instanceof WP_Error ) { $error = $failure->get_error_message(); }
+    };
+    add_action( 'wp_mail_failed', $capture );
+    try {
+        if ( $send() ) { return null; }
+    } catch ( \Throwable $e ) {
+        $error = $e->getMessage();
+    } finally {
+        remove_action( 'wp_mail_failed', $capture );
+    }
+    $error = nsw_theme_contact_mask_log_text( (string) $error );
+    return '' === $error ? '' : ' Mail error: ' . $error;
+}
+
+/** One line of text for the log, without email addresses (personal data) and the mail server password. */
+function nsw_theme_contact_mask_log_text( string $text ): string {
+    $password = nsw_theme_contact_config( 'smtp_pass' );
+    if ( '' !== $password ) { $text = str_replace( $password, '[password]', $text ); }
+    $text = (string) preg_replace( '/[^\s<>()\[\],;:"\']*@[^\s<>()\[\],;:"\']+/', '[address]', $text );
+    return trim( (string) preg_replace( '/\s+/', ' ', $text ) );
 }
 
 /* ---- Privacy consent ----------------------------------------------------- */
@@ -289,6 +354,9 @@ function nsw_theme_contact_send_admin_notification( array $data, array $attachme
         'Content-Type: text/html; charset=UTF-8',
         'Reply-To: "' . addslashes( $reply_name ) . '" <' . $data['email'] . '>',
     );
+    // Read by staff: always in English, like the Help Desk ticket (TSD 2.2.2).
+    $locale = nsw_theme_get_preview_locale();
+    nsw_theme_set_preview_locale( 'en' );
     $rows = array(
         __( 'Name', 'nsw-theme' )         => $data['fullName'],
         __( 'Email', 'nsw-theme' )        => $data['email'],
@@ -304,11 +372,18 @@ function nsw_theme_contact_send_admin_notification( array $data, array $attachme
     }
     $body .= sprintf( '<tr><td style="padding:8px 12px;font-weight:bold;vertical-align:top">%s</td><td style="padding:8px 12px;white-space:pre-wrap">%s</td></tr>', esc_html__( 'Message', 'nsw-theme' ), nl2br( esc_html( $data['message'] ) ) );
     $body .= '</table>';
+    nsw_theme_set_preview_locale( $locale );
     return (bool) wp_mail( $to, $subject, $body, $headers, $attachments );
 }
 
 /* ---- SMTP via PHPMailer (when NSW_THEME_SMTP_* are defined) --------------- */
+
+/** Seconds any email waits for the mail server. PHPMailer waits 300, while the sender waits for the page. */
+const NSW_THEME_MAIL_TIMEOUT = 10;
+
 add_action( 'phpmailer_init', function ( $phpmailer ) {
+    $phpmailer->Timeout = NSW_THEME_MAIL_TIMEOUT;                       // To connect.
+    $phpmailer->getSMTPInstance()->Timelimit = NSW_THEME_MAIL_TIMEOUT;  // For each answer: not covered by Timeout.
     $host = nsw_theme_contact_config( 'smtp_host' );
     $user = nsw_theme_contact_config( 'smtp_user' );
     $pass = nsw_theme_contact_config( 'smtp_pass' );

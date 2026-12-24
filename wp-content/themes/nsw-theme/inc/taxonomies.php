@@ -1,6 +1,6 @@
 <?php
 /**
- * Taxonomies and seed terms for the News / Event / Document CPTs.
+ * Taxonomies and seed terms for the News / Event / Document / FAQ CPTs.
  *
  * @package NSW_Theme
  */
@@ -58,6 +58,22 @@ add_action(
 		foreach ( $defaults as $slug => $name ) {
 			if ( ! term_exists( $slug, 'category' ) ) {
 				wp_insert_term( $name, 'category', array( 'slug' => $slug ) );
+			}
+		}
+
+		// FAQ categories (TSD 2.3.3). The taxonomy is registered in inc/post-types.php,
+		// which runs first; the FAQ page finds the terms by these slugs.
+		$faq_defaults = array(
+			'general'      => __( 'General',      'nsw-theme' ),
+			'registration' => __( 'Registration', 'nsw-theme' ),
+			'lpco'         => __( 'LPCO',         'nsw-theme' ),
+			'payments'     => __( 'Payments',     'nsw-theme' ),
+			'technical'    => __( 'Technical',    'nsw-theme' ),
+			'agencies'     => __( 'Agencies',     'nsw-theme' ),
+		);
+		foreach ( $faq_defaults as $slug => $name ) {
+			if ( ! term_exists( $slug, 'nsw_faq_category' ) ) {
+				wp_insert_term( $name, 'nsw_faq_category', array( 'slug' => $slug ) );
 			}
 		}
 	}

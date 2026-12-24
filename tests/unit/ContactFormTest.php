@@ -22,6 +22,7 @@ declare(strict_types=1);
 
 namespace NSW\Tests\Unit;
 
+use Brain\Monkey\Actions;
 use Brain\Monkey\Functions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -41,6 +42,9 @@ final class ContactFormTest extends TestCase {
 
 	/** @var array<string, array{value: mixed, expiration: int}> Simulated transients. */
 	private array $transients = array();
+
+	/** The error WordPress reports for a failed email, if any. */
+	private ?string $mail_error = null;
 
 	/** @var array<int, array{to: mixed, subject: string, message: string, headers: mixed}> Emails handed to wp_mail. */
 	private array $mails = array();
@@ -70,6 +74,7 @@ final class ContactFormTest extends TestCase {
 
 	protected function setUp(): void {
 		parent::setUp();
+		unset( $GLOBALS['nsw_test_hooks']['wp_mail_failed'] );
 		$this->server_backup        = $_SERVER;
 		$this->files_backup         = $_FILES;
 		$_SERVER['REMOTE_ADDR']     = self::VISITOR_IP;
@@ -185,6 +190,9 @@ final class ContactFormTest extends TestCase {
 		Functions\when( 'wp_mail' )->alias(
 			function ( $to, $subject, $message, $headers = '' ) {
 				$this->mails[] = array( 'to' => $to, 'subject' => $subject, 'message' => $message, 'headers' => $headers );
+				if ( null !== $this->mail_error ) {
+					$this->report_mail_failure( $this->mail_error );
+				}
 				if ( $this->mail_result instanceof \Throwable ) {
 					throw $this->mail_result;
 				}
@@ -192,6 +200,13 @@ final class ContactFormTest extends TestCase {
 			}
 		);
 		$this->stub_config();
+	}
+
+	/** Tells everything that listens for failed emails about one, as WordPress does. */
+	private function report_mail_failure( string $error ): void {
+		foreach ( nsw_test_hook_registrations( 'wp_mail_failed' ) as $registration ) {
+			$registration['callback']( new \WP_Error( 'wp_mail_failed', $error, array( 'to' => array( 'jane@example.com' ) ) ) );
+		}
 	}
 
 	/** The contact settings come from $this->config, as if defined in wp-config.php. */
@@ -344,9 +359,19 @@ final class ContactFormTest extends TestCase {
 			public $Password = null;
 			public $SMTPSecure = null;
 			public $SMTPOptions = null;
+			public int $Timeout = 300; // The values PHPMailer starts with.
+			public object $connection;
+
+			public function __construct() {
+				$this->connection = (object) array( 'Timelimit' => 300 );
+			}
 
 			public function isSMTP(): void {
 				$this->smtp = true;
+			}
+
+			public function getSMTPInstance(): object {
+				return $this->connection;
 			}
 		};
 	}
@@ -1287,6 +1312,168 @@ final class ContactFormTest extends TestCase {
 		$this->assertStringNotContainsString( 'Jane Doe', $this->logs[0] );
 	}
 
+	/** Source: TSD 2.6.2, failed emails are logged; TSD 2.2.2, "A failed confirmation ... email is logged"; TSD 2.5.3 for the masked address and password. */
+	#[TestDox('The log line for a failed confirmation email holds the mail error, without email addresses or the mail server password')]
+	public function test_failed_confirmation_log_has_mail_error(): void {
+		$this->stub_wordpress();
+		$this->help_desk_configured();
+		$this->config['smtp_pass'] = 'invented-password';
+		$this->mail_result         = false;
+		$this->mail_error          = "SMTP Error: Could not connect to SMTP host.\nRefused: jane@example.com, login invented-password";
+		Actions\expectRemoved( 'wp_mail_failed' )->once();
+
+		nsw_theme_handle_contact( $this->request( $this->fields() ) );
+
+		$this->assertCount( 1, $this->logs );
+		$this->assertStringContainsString( 'confirmation email failed', $this->logs[0] );
+		$this->assertStringContainsString( 'NSWAL-42', $this->logs[0] );
+		$this->assertStringContainsString( 'SMTP Error: Could not connect to SMTP host.', $this->logs[0] );
+		$this->assertStringNotContainsString( 'jane@example.com', $this->logs[0] );
+		$this->assertStringNotContainsString( 'invented-password', $this->logs[0] );
+		$this->assertStringNotContainsString( "\n", $this->logs[0] );
+	}
+
+	/** Source: TSD 2.6.2, The theme logs ... failed emails. */
+	#[TestDox('The log line for a failed email to the administrator holds the mail error, without email addresses')]
+	public function test_failed_fallback_log_has_mail_error(): void {
+		$this->stub_wordpress();
+		$this->help_desk_not_configured();
+		$this->mail_result = false;
+		$this->mail_error  = 'SMTP Error: The following recipients failed: admin@example.com';
+		Actions\expectRemoved( 'wp_mail_failed' )->once();
+
+		nsw_theme_handle_contact( $this->request( $this->fields() ) );
+
+		$this->assertCount( 1, $this->logs );
+		$this->assertStringContainsString( 'email to the administrator failed', $this->logs[0] );
+		$this->assertStringContainsString( 'SMTP Error: The following recipients failed:', $this->logs[0] );
+		$this->assertStringNotContainsString( 'admin@example.com', $this->logs[0] );
+	}
+
+	/** Source: TSD 2.5.3, contact submissions are not stored. */
+	#[TestDox('An address in the error of a confirmation email that breaks is masked in the log, and the listener for mail errors is removed')]
+	public function test_confirmation_exception_address_masked(): void {
+		$this->stub_wordpress();
+		$this->help_desk_configured();
+		$this->mail_result = new \RuntimeException( 'Invalid address: jane@example.com' );
+		Actions\expectRemoved( 'wp_mail_failed' )->once();
+
+		$this->assertAccepted( nsw_theme_handle_contact( $this->request( $this->fields() ) ) );
+
+		$this->assertStringContainsString( 'Invalid address:', $this->logs[0] );
+		$this->assertStringNotContainsString( 'jane@example.com', $this->logs[0] );
+	}
+
+	/* ---------------------------------------------------------- page language */
+
+	/** The site in the given language, with the Albanian texts the theme delivers. */
+	private function site_language( string $language ): void {
+		$albanian = require NSW_TEST_THEME_DIR . 'languages/seed-sq.php';
+		$pick     = static fn( $text ) => 'sq' === nsw_theme_current_locale() ? ( $albanian[ $text ] ?? $text ) : $text;
+		Functions\when( 'pll_current_language' )->justReturn( $language );
+		Functions\when( '__' )->alias( $pick );
+		Functions\when( 'esc_html__' )->alias( $pick );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts". */
+	#[TestDox('The contact form sends the language of its page with the message')]
+	public function test_form_carries_page_language(): void {
+		$add_language = nsw_test_hook_callback( 'render_block_nsw-theme/contact-form' );
+		$form         = '<h2>x</h2><form class="form" data-contact-form novalidate><p>fields</p></form>';
+
+		foreach ( array( 'sq', 'en' ) as $language ) {
+			Functions\when( 'nsw_theme_current_locale' )->justReturn( $language );
+			$this->assertSame(
+				'<h2>x</h2><form class="form" data-contact-form novalidate><input type="hidden" name="lang" value="' . $language . '" /><p>fields</p></form>',
+				$add_language( $form )
+			);
+		}
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('The contact form section still has the form that the page language is added to')]
+	public function test_form_markup_has_place_for_language(): void {
+		Functions\when( 'nsw_theme_current_locale' )->justReturn( 'sq' );
+		$add_language = nsw_test_hook_callback( 'render_block_nsw-theme/contact-form' );
+		$source       = (string) file_get_contents( NSW_TEST_THEME_DIR . 'template-parts/sections/contact-form.php' );
+
+		$this->assertSame( 1, substr_count( $add_language( $source ), 'name="lang" value="sq"' ) );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English; TSD 2.4.2, confirmation email. */
+	#[TestDox('For a message sent from an Albanian page, the answer and the confirmation email are in Albanian')]
+	public function test_albanian_answer_and_confirmation(): void {
+		$this->stub_wordpress();
+		$this->help_desk_configured();
+		$this->site_language( 'sq' );
+
+		$result = nsw_theme_handle_contact( $this->request( $this->fields() ) );
+
+		$this->assertSame( 'Mesazhi u dërgua.', $result->get_data()['message'] );
+		$this->assertSame( '[NSWAL-42] E morëm mesazhin tuaj', $this->mails[0]['subject'] );
+		$this->assertStringContainsString( 'Përshëndetje Jane Doe,', $this->mails[0]['message'] );
+		$this->assertStringContainsString( '<strong>NSWAL-42</strong>', $this->mails[0]['message'] );
+		$this->assertStringContainsString( 'Mesazhi juaj:', $this->mails[0]['message'] );
+		$this->assertStringNotContainsString( 'Thank you', $this->mails[0]['message'] );
+	}
+
+	/** Source: TSD 2.2.2, Help Desk category names and ticket header lines "stay in English"; the same staff read this email. */
+	#[TestDox('The email to the administrator stays in English for a message sent from an Albanian page, and the answer to the visitor is in Albanian')]
+	public function test_administrator_email_stays_english(): void {
+		$this->stub_wordpress();
+		$this->help_desk_not_configured();
+		$this->site_language( 'sq' );
+		$albanian = nsw_theme_current_locale();
+		$locale   = '';
+		Functions\when( 'esc_html__' )->alias(
+			static function ( $text ) use ( &$locale ) {
+				$locale = nsw_theme_current_locale();
+				return $text;
+			}
+		);
+
+		$result = nsw_theme_handle_contact( $this->request( $this->fields() ) );
+
+		$this->assertSame( 'sq', $albanian );
+		$this->assertSame( 'en', $locale );
+		$this->assertSame( 'Mesazhi u dërgua.', $result->get_data()['message'] );
+		$this->assertNull( nsw_theme_get_preview_locale() );
+	}
+
+	/** A refusal by WordPress itself, before the form check runs, as the visitor gets it. */
+	private function refused_by_wordpress( \WP_Error $error, string $route = '/nsw-theme/v1/contact' ) {
+		Functions\when( 'is_wp_error' )->alias( static fn( $thing ) => $thing instanceof \WP_Error );
+		return ( $this->hook( 'rest_request_before_callbacks' ) )( $error, array(), new \WP_REST_Request( 'POST', $route ) );
+	}
+
+	/** Source: TSD 2.2.3, email format checked, errors shown on the form, Albanian and English. */
+	#[TestDox('When WordPress refuses the email address or a missing field, the visitor reads the message of the form in the language of the page')]
+	public function test_wordpress_refusal_in_page_language(): void {
+		$this->site_language( 'sq' );
+		$data  = array( 'status' => 400, 'params' => array( 'email' => 'Invalid email address.' ) );
+		$email = $this->refused_by_wordpress( new \WP_Error( 'rest_invalid_param', 'Invalid parameter(s): email', $data ) );
+
+		$this->assertSame( 'rest_invalid_param', $email->get_error_code() );
+		$this->assertSame( $data, $email->get_error_data() );
+		$this->assertSame( 'Ju lutemi vendosni një adresë emaili të vlefshme.', $email->get_error_message() );
+
+		$missing = $this->refused_by_wordpress( new \WP_Error( 'rest_missing_callback_param', 'Missing parameter(s): subject', array( 'status' => 400, 'params' => array( 'subject' ) ) ) );
+		$this->assertSame( 'Mungojnë fusha të detyrueshme.', $missing->get_error_message() );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('Refusals of other addresses, and refusals for another reason, are passed on unchanged')]
+	public function test_other_wordpress_refusals_unchanged(): void {
+		$error = new \WP_Error( 'rest_invalid_param', 'Invalid parameter(s): email', array( 'status' => 400, 'params' => array( 'email' => 'x' ) ) );
+		$this->assertSame( $error, $this->refused_by_wordpress( $error, '/wp/v2/users' ) );
+
+		$error = new \WP_Error( 'rest_invalid_param', 'Invalid parameter(s): category', array( 'status' => 400, 'params' => array( 'category' => 'x' ) ) );
+		$this->assertSame( $error, $this->refused_by_wordpress( $error ) );
+
+		$error = new \WP_Error( 'rest_cookie_invalid_nonce', 'Cookie check failed', array( 'status' => 403 ) );
+		$this->assertSame( $error, $this->refused_by_wordpress( $error ) );
+	}
+
 	/* ------------------------------------------------------ confirmation email */
 
 	private function confirmation_data( array $overrides = array() ): array {
@@ -1593,6 +1780,22 @@ final class ContactFormTest extends TestCase {
 
 		$this->assertFalse( $mailer->smtp );
 		$this->assertNull( $mailer->Password );
+	}
+
+	/** Source: TSD 2.2.2, "A failed confirmation or approval email is logged and stops nothing". */
+	#[TestDox('No email waits longer than 10 seconds for the mail server to connect or to answer, with or without mail server settings')]
+	public function test_mail_server_timeout(): void {
+		$this->stub_config();
+		$settings = array( 'smtp_host' => 'mail.example.com', 'smtp_user' => 'portal@example.com', 'smtp_pass' => 'invented-test-password' );
+		foreach ( array( array(), $settings ) as $config ) {
+			$this->config = $config;
+			$mailer       = $this->mailer();
+
+			( $this->hook( 'phpmailer_init' ) )( $mailer );
+
+			$this->assertSame( 10, $mailer->Timeout );
+			$this->assertSame( 10, $mailer->connection->Timelimit );
+		}
 	}
 
 	/** Source: TSD 2.4.2, SMTP over SSL, port 465 by default. */

@@ -29,7 +29,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -39,6 +38,10 @@ final class MigrationsTest extends TestCase {
 	private const SERVICES_UPDATE = 'create-services-page-2026-08';
 
 	private const ADMIN_RIGHTS_UPDATE = 'admin-caps-agency-partner-faq-2026-11';
+
+	private const API_ACCOUNTS_UPDATE = 'content-api-accounts-2026-12';
+
+	private const ALBANIAN_TEXTS_UPDATE = 'albanian-texts-2026-12';
 
 	/** Every permission of the agency, partner and FAQ content types that a role can hold. */
 	private const AGENCY_PARTNER_FAQ_RIGHTS = array(
@@ -150,6 +153,11 @@ final class MigrationsTest extends TestCase {
 
 	private function signed_in_as_administrator( bool $administrator = true ): void {
 		Functions\when( 'current_user_can' )->alias( static fn( $capability ) => $administrator && 'manage_options' === $capability );
+	}
+
+	/** The updates that ran with earlier releases or are not looked at by the test: only the first two are left to run. */
+	private function first_two_updates_only(): void {
+		$this->with_updates( array_slice( nsw_theme_migrations(), 0, 2, true ) );
 	}
 
 	/** Replaces the release's list of updates. */
@@ -265,12 +273,16 @@ final class MigrationsTest extends TestCase {
 	public function test_release_updates(): void {
 		$this->assertSame(
 			array(
-				self::SERVICES_UPDATE     => 'nsw_theme_migrate_create_services_page',
-				self::ADMIN_RIGHTS_UPDATE => 'nsw_theme_migrate_admin_caps_agency_partner_faq',
+				self::SERVICES_UPDATE       => 'nsw_theme_migrate_create_services_page',
+				self::ADMIN_RIGHTS_UPDATE   => 'nsw_theme_migrate_admin_caps_agency_partner_faq',
+				self::API_ACCOUNTS_UPDATE   => 'nsw_theme_migrate_mark_content_api_accounts',
+				self::ALBANIAN_TEXTS_UPDATE => 'nsw_theme_migrate_seed_albanian_texts',
 			),
 			nsw_theme_migrations()
 		);
-		$this->assertTrue( is_callable( nsw_theme_migrations()[ self::SERVICES_UPDATE ] ) );
+		foreach ( nsw_theme_migrations() as $slug => $callback ) {
+			$this->assertTrue( is_callable( $callback ), "The code of the update $slug is missing" );
+		}
 	}
 
 	/** Source: TSD 2.5.2, "Agency Officers have no access to ... agencies, partners or FAQ items"; TSD 2.2.1, "Run-once data updates per release". */
@@ -498,6 +510,91 @@ final class MigrationsTest extends TestCase {
 		$this->assertFalse( function_exists( 'pll_set_post_language' ) );
 	}
 
+	/* ------------------------------------------------------ Albanian texts update */
+
+	/**
+	 * Simulates the language plugin's store of translated texts.
+	 *
+	 * @param array<string, string> $stored English text => stored Albanian text
+	 */
+	private function simulate_translation_store( array $stored, bool $albanian_exists = true ): void {
+		class_alias( FakeTranslationStore::class, 'PLL_MO' );
+		FakeTranslationStore::$stored = $stored;
+		$model                        = new class( $albanian_exists ) {
+			public function __construct( private bool $albanian_exists ) {}
+			public function get_language( $slug ) {
+				return 'sq' === $slug && $this->albanian_exists ? (object) array( 'slug' => 'sq', 'term_id' => 10 ) : false;
+			}
+		};
+		Functions\when( 'PLL' )->justReturn( (object) array( 'model' => $model ) );
+	}
+
+	/** Source: TSD 2.2.2, "Interface texts: English source in the theme, translated in Polylang"; TSD 2.2.3, Albanian and English for all interface texts. */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('Interface texts without an Albanian translation get the one delivered with the theme; a text an administrator translated is not changed')]
+	public function test_albanian_texts_added_where_missing(): void {
+		$delivered = require NSW_TEST_THEME_DIR . 'languages/seed-sq.php';
+		$this->simulate_translation_store(
+			array(
+				'Filter by operation'   => 'Filtro operacionet', // Translated by an administrator.
+				'Read the guide'        => 'Read the guide',     // Saved untranslated.
+				'A text of a plugin'    => 'Tekst i një shtojce',
+			)
+		);
+
+		nsw_theme_migrate_seed_albanian_texts();
+
+		$this->assertSame( 1, FakeTranslationStore::$saves );
+		$this->assertSame( 'Filtro operacionet', FakeTranslationStore::$stored['Filter by operation'] );
+		$this->assertSame( 'Tekst i një shtojce', FakeTranslationStore::$stored['A text of a plugin'] );
+		$this->assertSame( $delivered['Read the guide'], FakeTranslationStore::$stored['Read the guide'] );
+		$this->assertSame( $delivered['Message sent.'], FakeTranslationStore::$stored['Message sent.'] );
+		$this->assertCount( count( $delivered ) + 1, FakeTranslationStore::$stored );
+	}
+
+	/** Source: TSD 2.3.2, "Migrations run once ... and are safe to run twice". */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('Running the Albanian texts update again changes nothing')]
+	public function test_albanian_texts_safe_to_repeat(): void {
+		$this->simulate_translation_store( array() );
+
+		nsw_theme_migrate_seed_albanian_texts();
+		$after_first = FakeTranslationStore::$stored;
+		nsw_theme_migrate_seed_albanian_texts();
+
+		$this->assertSame( $after_first, FakeTranslationStore::$stored );
+		$this->assertSame( 1, FakeTranslationStore::$saves );
+	}
+
+	/** Source: TSD 2.2.1, data migrations "failures logged and retried". */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('Without the language plugin or its Albanian language, the Albanian texts update is logged as failed and stays pending')]
+	public function test_albanian_texts_wait_for_language_plugin(): void {
+		$this->define_time_constants();
+		$this->simulate_database();
+		$this->signed_in_as_administrator();
+		$this->with_updates( array( self::ALBANIAN_TEXTS_UPDATE => 'nsw_theme_migrate_seed_albanian_texts' ) );
+		$logged = array();
+		Functions\when( 'error_log' )->alias(
+			static function ( $message ) use ( &$logged ) {
+				$logged[] = $message;
+				return true;
+			}
+		);
+
+		$this->runner()();
+		$this->simulate_translation_store( array(), false );
+		$this->runner()();
+
+		$this->assertCount( 2, $logged );
+		$this->assertStringContainsString( self::ALBANIAN_TEXTS_UPDATE, $logged[0] );
+		$this->assertArrayNotHasKey( 'nsw_theme_migrations_done', $this->options );
+		$this->assertSame( 0, FakeTranslationStore::$saves );
+	}
+
 	/* ------------------------------------------------------------- update runner */
 
 	/** Source: TSD 2.2.1, data migrations on the "First administrator wp-admin page load after a release". */
@@ -699,6 +796,7 @@ final class MigrationsTest extends TestCase {
 	#[TestDox('On the first administrator page load after the release, the Services pages are created and the update is recorded')]
 	public function test_release_update_runs_on_first_load(): void {
 		$this->define_time_constants();
+		$this->first_two_updates_only();
 		$this->simulate_database();
 		$this->signed_in_as_administrator();
 		$this->simulate_pages( array(), array( 101, 102 ) );
@@ -719,6 +817,7 @@ final class MigrationsTest extends TestCase {
 	#[TestDox('On the first administrator page load after the release, the administrator role is given the new permissions once and the update is recorded')]
 	public function test_admin_rights_given_on_first_load(): void {
 		$this->define_time_constants();
+		$this->first_two_updates_only();
 		$this->simulate_database();
 		$this->signed_in_as_administrator();
 		// The Services page update ran with an earlier release.
@@ -743,6 +842,7 @@ final class MigrationsTest extends TestCase {
 	#[TestDox('If the site has no administrator role, the administrator permissions update ends without an error and is recorded, so it does not run again')]
 	public function test_admin_rights_without_admin_role_recorded(): void {
 		$this->define_time_constants();
+		$this->first_two_updates_only();
 		$this->simulate_database();
 		$this->signed_in_as_administrator();
 		$this->options['nsw_theme_migrations_done'] = array( self::SERVICES_UPDATE );
@@ -768,12 +868,12 @@ final class MigrationsTest extends TestCase {
 	}
 
 	/** Source: TSD 2.2.1, data migrations "failures logged and retried"; TSD 2.6.2, the theme logs "failed data migrations". */
-	#[Group('tsd-difference')]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState(false)]
 	#[TestDox('If a Services page cannot be created, the failure is logged and the page is created on the next administrator page load')]
 	public function test_services_page_failure_logged_and_retried(): void {
 		$this->define_time_constants();
+		$this->first_two_updates_only();
 		$this->simulate_database();
 		$this->signed_in_as_administrator();
 		// First load: the Albanian page is created, the English one fails. Second load: it works.
@@ -795,13 +895,54 @@ final class MigrationsTest extends TestCase {
 			(array) ( $this->options['nsw_theme_migrations_done'] ?? array() ),
 			'The update must stay pending so that it is tried again'
 		);
-		$this->assertNotEmpty( $logged, 'The failure must be logged' );
+		$this->assertCount( 1, $logged, 'The failure must be logged' );
+		$this->assertStringContainsString( '"services"', $logged[0] );
+		$this->assertStringContainsString( 'Could not insert post into the database.', $logged[0] );
 
 		$this->runner()();
+
+		$this->assertSame(
+			array( 'sherbime', 'services', 'services' ),
+			array_column( array_column( $this->inserted, 'args' ), 'post_name' ),
+			'The Albanian page must not be created a second time'
+		);
 
 		$this->assertSame( array( 101 => 'sq', 102 => 'en' ), $this->languages, 'The English page must be created on the next load' );
 		$this->assertSame( array( 'sq' => 101, 'en' => 102 ), end( $this->linked ) );
 		// The administrator permissions update succeeds on the first load, the Services page update on the second.
 		$this->assertSame( array( self::ADMIN_RIGHTS_UPDATE, self::SERVICES_UPDATE ), $this->options['nsw_theme_migrations_done'] );
+	}
+}
+
+/** Stand-in for Polylang's PLL_MO: translated texts read from and written to one store. */
+final class FakeTranslationStore {
+
+	/** @var array<string, string> what the database holds: English text => Albanian text */
+	public static array $stored = array();
+	public static int $saves = 0;
+
+	/** @var array<string, string> */
+	private array $entries = array();
+
+	public function import_from_db( object $language ): void {
+		$this->entries = self::$stored;
+	}
+
+	public function export_to_db( object $language ): void {
+		self::$stored = $this->entries;
+		++self::$saves;
+	}
+
+	public function translate( $singular ) {
+		return $this->entries[ $singular ] ?? $singular;
+	}
+
+	public function make_entry( $original, $translation ): object {
+		return (object) array( 'singular' => $original, 'translations' => array( $translation ) );
+	}
+
+	public function add_entry( $entry ): bool {
+		$this->entries[ $entry->singular ] = $entry->translations[0];
+		return true;
 	}
 }

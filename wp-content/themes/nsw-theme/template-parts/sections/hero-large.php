@@ -29,9 +29,10 @@ $poster = function_exists( 'nsw_theme_hero_poster_url' ) ? nsw_theme_hero_poster
 	<?php if ( ! $is_video ) : ?>
 		<img class="hero--large__media" src="<?php echo esc_url( $bg_url ); ?>" alt="" aria-hidden="true" />
 	<?php else : ?>
+		<?php // No autoplay attribute: main.js starts the video, unless reduced motion is asked for. ?>
 		<video
 			class="hero--large__media"
-			autoplay
+			data-hero-video
 			loop
 			muted
 			playsinline
@@ -56,4 +57,15 @@ $poster = function_exists( 'nsw_theme_hero_poster_url' ) ? nsw_theme_hero_poster
 			<?php endif; ?>
 		</div>
 	</div>
+	<?php if ( $is_video ) : ?>
+		<?php
+		$label_pause = nsw_theme_t( 'hero.pauseVideo', 'Pause video' );
+		$label_play  = nsw_theme_t( 'hero.playVideo', 'Play video' );
+		// Hidden until main.js runs: without it the button does nothing.
+		?>
+		<button type="button" class="hero--large__toggle" data-hero-toggle data-label-pause="<?php echo esc_attr( $label_pause ); ?>" data-label-play="<?php echo esc_attr( $label_play ); ?>" aria-label="<?php echo esc_attr( $label_pause ); ?>" hidden>
+			<svg class="hero--large__toggle-pause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+			<svg class="hero--large__toggle-play" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>
+		</button>
+	<?php endif; ?>
 </section>

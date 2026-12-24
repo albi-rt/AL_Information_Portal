@@ -23,6 +23,7 @@ return array (
     'share' => 'Share',
     'previous' => 'Previous',
     'next' => 'Next',
+    'pageNumber' => 'Page %s',
     'all' => 'All',
     'upcoming' => 'Upcoming',
     'past' => 'Past',
@@ -35,6 +36,60 @@ return array (
     'announcements' => 'Announcements',
     'updates' => 'Updates',
     'language' => 'Language',
+    'login' => 'Login',
+    'skipToContent' => 'Skip to content',
+    'nothingHere' => 'Nothing here yet.',
+    'uncategorized' => 'Uncategorized',
+    'partners' => 'Partners',
+  ),
+  'hero' => 
+  array (
+    'title' => 'Transforming Albanian Trade',
+    'subtitle' => 'The National Single Window — the single electronic entry point for all cross-border trade regulatory requirements in Albania.',
+    'cta1' => 'Learn More',
+    'cta2' => 'Contact Us',
+    'pauseVideo' => 'Pause video',
+    'playVideo' => 'Play video',
+  ),
+  'stats' => 
+  array (
+    'agencies' => 'Participating Agencies',
+    'costReduction' => 'Cost Reduction',
+    'euAlignment' => 'EU Alignment',
+    'documents' => 'Digitized Documents',
+  ),
+  'whatIsNsw' => 
+  array (
+    'title' => 'What is the National Single Window?',
+    'feature1Title' => 'Single Submission',
+    'feature1Desc' => 'Submit your data only once. NSW distributes it automatically to the relevant agencies.',
+    'feature2Title' => 'Transparency',
+    'feature2Desc' => 'Track your application status in real time, at every step.',
+    'feature3Title' => 'Speed',
+    'feature3Desc' => 'Parallel processing by regulatory agencies significantly reduces clearance time.',
+  ),
+  'agenciesSection' => 
+  array (
+    'title' => 'Participating Agencies',
+    'subtitle' => '14 cross-border regulatory agencies connected to NSW',
+    'seeAll' => 'View all agencies',
+  ),
+  'newsSection' => 
+  array (
+    'title' => 'Latest News',
+    'subtitle' => 'Stay informed on the latest NSW developments',
+    'seeAll' => 'View all news',
+  ),
+  'partnersSection' => 
+  array (
+    'title' => 'Our Partners',
+    'subtitle' => 'NSW is supported by international partners and government institutions',
+  ),
+  'ctaSection' => 
+  array (
+    'title' => 'Have questions about NSW?',
+    'description' => 'Our team is ready to help you with any question about the National Single Window.',
+    'button' => 'Contact Us',
   ),
   'footer' => 
   array (
@@ -49,11 +104,15 @@ return array (
     'fundingAck' => 'Funded by the World Bank (IBRD) in support of trade facilitation in Albania.',
     'privacy' => 'Privacy Policy',
     'terms' => 'Terms of Service',
+    'endUserAgreements' => 'End User Agreements',
+    'privacyNotice' => 'Privacy notice',
+    'logoAlt' => 'NSW Albania — National Single Window',
   ),
   'partnersPage' => 
   array (
     'internationalTitle' => 'International Partners',
     'governmentTitle' => 'Government Partners',
+    'privateSectorTitle' => 'Private Sector',
   ),
   'documentsPage' => 
   array (
@@ -63,13 +122,27 @@ return array (
     'technical' => 'Technical Documents',
     'templates' => 'Templates & Forms',
   ),
+  'newsPage' => 
+  array (
+    'relatedTitle' => 'Related Articles',
+    'relatedLabel' => 'Related articles',
+    'pagination' => 'News pages',
+    'categoryTitle' => 'Category: %s',
+  ),
+  'searchPage' => 
+  array (
+    'title' => 'Search results for: "%s"',
+    'noResults' => 'Nothing was found. Try another search term.',
+  ),
   'eventsPage' => 
   array (
+    'title' => 'Events',
     'upcomingTitle' => 'Upcoming Events',
     'pastTitle' => 'Past Events',
     'workshop' => 'Workshop',
     'conference' => 'Conference',
     'training' => 'Training',
+    'meeting' => 'Meeting',
   ),
   'servicesPage' => 
   array (
@@ -142,11 +215,13 @@ return array (
       'hours' => 'Monday – Friday, 08:00–16:00',
       'hoursLabel' => 'Working Hours',
       'mapPlaceholder' => 'Map will be added soon',
+      'mapTitle' => 'NSW office location',
     ),
   ),
   'faqPage' => 
   array (
     'searchPlaceholder' => 'Search for a question...',
+    'noResults' => 'No results. Try a different search term or category.',
     'categories' => 
     array (
       'general' => 'General',
@@ -166,6 +241,7 @@ return array (
   'nav' => 
   array (
     'services' => 'Services',
+    'mainMenu' => 'Main menu',
   ),
   'contactForm' => 
   array (
@@ -186,6 +262,13 @@ return array (
       'attachmentType' => 'The attachment must be a PDF, DOC, DOCX, JPG, JPEG or PNG file.',
       'attachmentSize' => 'The attachment must not be larger than 10 MB.',
       'attachmentFailed' => 'The attachment could not be uploaded. Please try again.',
+    ),
+    'confirmation' => 
+    array (
+      'subject' => 'We\'ve received your message',
+      'greeting' => 'Hi %s,',
+      'thanks' => 'Thank you for contacting <strong>%1$s</strong>. Your message has been received and assigned reference <strong>%2$s</strong>.',
+      'yourMessage' => 'Your message:',
     ),
   ),
 );

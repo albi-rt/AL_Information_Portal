@@ -20,7 +20,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestDox;
 
 final class SetupTest extends TestCase {
@@ -110,7 +109,6 @@ final class SetupTest extends TestCase {
 	 * the feed tag. A fix that empties that text passes; a fix that only takes the tag out of
 	 * the page head would still leave it in the feed.
 	 */
-	#[Group('tsd-difference')]
 	#[TestDox('The pages and the news feed do not show which WordPress version the site runs')]
 	public function test_generator_tag_is_removed(): void {
 		$tags = array(

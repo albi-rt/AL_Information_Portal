@@ -2,17 +2,13 @@
 /**
  * Unit tests for inc/admin.php: changes to the WordPress administration screens.
  *
- * It registers the contact form recipient setting and prints a recipient field in
- * Settings, General; adds Date, Location and Type columns to the list of events (the
- * list can be sorted by event date) and File type and Size columns to the list of
- * documents; and has dashboard changes meant for Agency Officers.
+ * It adds Date, Location and Type columns to the list of events (the list can be sorted
+ * by event date) and File type and Size columns to the list of documents; and has
+ * dashboard changes meant for Agency Officers.
  *
- * The recipient field printed here is a second field for the same setting: the contact
- * form file already offers one in the NSW Contact Form section. Only the stored setting
- * and the safe display of the value are checked here; the duplicate field is reported
- * as a suspected fault, not tested as correct. The Agency Officer dashboard changes never
- * run today (the check they depend on does not exist in the theme), so only the
- * administrator's dashboard is checked.
+ * The contact form recipient is set in the NSW Contact Form section (see
+ * ContactFormTest). The Agency Officer dashboard changes never run today (the check they
+ * depend on does not exist in the theme), so only the administrator's dashboard is checked.
  *
  * Expected behaviour comes from the Information Portal Technical Specification (TSD),
  * sections 2.3.3 (data dictionary) and 2.5.2 (escaping output).
@@ -53,32 +49,6 @@ final class AdminTest extends TestCase {
 				}
 			);
 		}
-	}
-
-	/** Simulates the saved options: the site administrator's email and, if given, a saved recipient. */
-	private function options( ?string $recipient ): void {
-		Functions\when( 'get_option' )->alias(
-			static function ( $name, $default = false ) use ( $recipient ) {
-				if ( 'admin_email' === $name ) {
-					return 'admin@example.com';
-				}
-				if ( 'nsw_theme_contact_email' === $name && null !== $recipient ) {
-					return $recipient;
-				}
-				return $default;
-			}
-		);
-	}
-
-	/** Runs the settings set-up of inc/admin.php and returns the HTML of the recipient field. */
-	private function recipient_field_html( ?string $recipient ): string {
-		$this->options( $recipient );
-		$this->record( 'register_setting', 'add_settings_field' );
-		$this->admin_callback( 'admin_init' )();
-
-		ob_start();
-		call_user_func( $this->calls['add_settings_field'][0][2] );
-		return (string) ob_get_clean();
 	}
 
 	/** Simulates saved post meta: post id => meta key => value. */
@@ -129,33 +99,18 @@ final class AdminTest extends TestCase {
 
 	/* ------------------------------------------------- contact form recipient */
 
-	/** Source: TSD 2.3.3, nsw_theme_contact_email, "Fallback recipient (default: site admin email)". */
-	#[TestDox('The contact form recipient is kept as a cleaned email address and starts as the email of the site administrator')]
-	public function test_recipient_setting_is_registered(): void {
-		$this->options( null );
-		$this->record( 'register_setting', 'add_settings_field' );
-
-		$this->admin_callback( 'admin_init' )();
-
-		$this->assertSame(
-			array(
-				array(
-					'general',
-					'nsw_theme_contact_email',
-					array( 'type' => 'string', 'sanitize_callback' => 'sanitize_email', 'default' => 'admin@example.com' ),
-				),
-			),
-			$this->calls['register_setting']
+	/**
+	 * Source: TSD 2.3.3, nsw_theme_contact_email. The setting and its field are in the NSW
+	 * Contact Form section (inc/contact-form.php); a second field for the same setting on
+	 * the same screen would overwrite the first one when the screen is saved.
+	 */
+	#[TestDox('The administration file adds no second field for the contact form recipient')]
+	public function test_no_second_recipient_field(): void {
+		$on_admin_start = array_filter(
+			nsw_test_hook_registrations( 'admin_init' ),
+			static fn( array $reg ): bool => self::from_file( $reg, 'admin.php' )
 		);
-	}
-
-	/** Source: TSD 2.5.2, "The theme sanitises input and escapes output". */
-	#[TestDox('A saved recipient address with quotes or angle brackets is shown in the settings as plain text and cannot change the page')]
-	public function test_recipient_field_escapes_the_value(): void {
-		$html = $this->recipient_field_html( 'x"><script>alert(1)</script>@example.com' );
-
-		$this->assertStringContainsString( 'value="x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;@example.com"', $html );
-		$this->assertStringNotContainsString( '<script>', $html );
+		$this->assertSame( array(), $on_admin_start );
 	}
 
 	/* ------------------------------------------------------------ event list */

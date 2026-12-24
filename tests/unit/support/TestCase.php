@@ -23,6 +23,7 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		Monkey\setUp();
+		\Brain\Monkey\Functions\when( 'wp_parse_url' )->alias( static fn( $url, $part = -1 ) => parse_url( $url, $part ) );
 		Functions\stubTranslationFunctions();
 		Functions\stubEscapeFunctions();
 		nsw_test_load_theme();

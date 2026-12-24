@@ -10,8 +10,7 @@
  * every WordPress reply is simulated.
  *
  * Expected behaviour comes from the Information Portal Technical Specification (TSD),
- * sections 2.1, 2.2.2, 2.2.3, 2.3.1 and 2.3.3. Where today's code differs from the TSD,
- * the test expects the TSD and is in the group "tsd-difference".
+ * sections 2.1, 2.2.2, 2.2.3, 2.3.1 and 2.3.3.
  *
  * Each list keeps its result for the rest of the page view, so the tests that read a
  * whole list run in a fresh PHP process. So do the tests that need Polylang, so that
@@ -23,7 +22,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -138,7 +136,8 @@ final class DataTest extends TestCase {
 
 	/** Neutral replies for everything the lists read about each post. */
 	private function given_plain_posts(): void {
-		$this->given_meta( array() );
+		// The two events have a date; undated events are not listed.
+		$this->given_meta( array_fill_keys( array( 7, 8 ), array( '_nsw_theme_event_date' => '2026-12-01' ) ) );
 		$this->given_featured_images( array() );
 		Functions\when( 'wp_get_object_terms' )->justReturn( array() );
 		Functions\when( 'wp_get_attachment_url' )->justReturn( false );
@@ -531,6 +530,34 @@ final class DataTest extends TestCase {
 
 	/* -------------------------------------------------------------------- events */
 
+	/** Source: TSD 2.3.3, "Document media item, or external URL"; test case TC-FT-253. */
+	#[TestDox('On the Documents page an uploaded file is downloaded, and the address of another website opens in a new tab')]
+	public function test_document_button_file_or_other_website(): void {
+		Functions\when( 'nsw_theme_current_locale' )->justReturn( 'sq' );
+		Functions\when( 'nsw_theme_t' )->alias( static fn( $key, $fallback = '' ) => $fallback );
+		Functions\when( 'home_url' )->justReturn( 'https://nsw.test/en/' );
+		Functions\when( 'esc_url' )->returnArg( 1 );
+		Functions\when( 'wp_parse_url' )->alias( static fn( $url, $component = -1 ) => parse_url( $url, $component ) );
+		$opens_new_tab = array(
+			self::UPLOADS . 'udhezues.pdf'                          => false,
+			'/dokumenta/udhezues.pdf'                               => false,
+			'https://example.org/'                                  => true,
+			'https://example.org/wp-content/uploads/2026/guide.pdf' => true,
+			'https://example.org/?from=https://nsw.test/en/'        => true,
+		);
+		foreach ( $opens_new_tab as $url => $new_tab ) {
+			Functions\when( 'nsw_theme_get_documents' )->justReturn(
+				array( array( 'category' => 'legal', 'title' => 'IPT', 'description' => 'IPT', 'url' => $url, 'fileType' => 'PDF', 'size' => '1 KB' ) )
+			);
+			ob_start();
+			require NSW_TEST_THEME_DIR . 'template-parts/sections/documents.php';
+			$html = (string) ob_get_clean();
+			$this->assertSame( 1, preg_match( '/<a class="btn[^"]*" href="([^"]*)"([^>]*)>/', $html, $m ), $url );
+			$this->assertSame( $url, $m[1] );
+			$this->assertSame( $new_tab ? ' target="_blank" rel="noopener"' : ' download', $m[2], $url );
+		}
+	}
+
 	/** Source: TSD 2.3.3, "Event date, time, location, type". */
 	#[TestDox('An event is read with its title, date, time, location, type, description and image')]
 	public function test_event_record(): void {
@@ -763,7 +790,6 @@ final class DataTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "Undated events are not listed." */
-	#[Group('tsd-difference')]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState(false)]
 	#[TestDox('An event saved with an empty date is not listed')]

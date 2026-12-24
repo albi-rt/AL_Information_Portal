@@ -2,7 +2,9 @@
 /**
  * Per-post meta:
  *  - Event: date / time / location / type (+ Description = post excerpt).
- *  - Document: file attachment / type / size (+ Description = post excerpt).
+ *  - Document: file attachment or external address / type / size / visible until
+ *    (+ Description = post excerpt).
+ *  - Service: operation types / visible until.
  *  - Agency: per-language name / abbreviation / description / documents,
  *    plus shared id, brand colour and website (logo = featured image).
  *  - Partner: per-language name / description, plus shared id, type, colour,
@@ -158,6 +160,40 @@ function nsw_theme_save_event_meta( int $post_id, WP_Post $post ): void {
 }
 
 /* --------------------------------------------------------------------------
+ * "Visible until" date (Service details + Document file boxes)
+ *
+ * The last day the item is public; inc/visible-until.php returns it to draft after
+ * that day. The service guide uses the block editor, which posts this box right
+ * after its own save, so the value in the box is the one that is kept.
+ * -------------------------------------------------------------------------- */
+
+function nsw_theme_render_visible_until_field( WP_Post $post ): void {
+	$date = nsw_theme_sanitize_visible_until( get_post_meta( $post->ID, '_nsw_theme_visible_until', true ) );
+	?>
+	<p>
+		<label for="nsw_theme_visible_until"><strong><?php esc_html_e( 'Visible until', 'nsw-theme' ); ?></strong></label><br>
+		<input type="date" id="nsw_theme_visible_until" name="nsw_theme_visible_until" value="<?php echo esc_attr( $date ); ?>" class="widefat" aria-describedby="nsw_theme_visible_until_help">
+		<span class="description" id="nsw_theme_visible_until_help"><?php esc_html_e( 'Last day this item is public. The next day it returns to draft. Leave empty for no end date.', 'nsw-theme' ); ?></span>
+	</p>
+	<?php
+}
+
+/** Called by the save handlers of the two boxes, after their nonce and capability checks. */
+function nsw_theme_save_visible_until( int $post_id ): void {
+	if ( ! isset( $_POST['nsw_theme_visible_until'] ) ) {
+		return;
+	}
+	$posted = wp_unslash( $_POST['nsw_theme_visible_until'] );
+	$date   = nsw_theme_sanitize_visible_until( $posted );
+	// Only an emptied field removes the date; an invalid value changes nothing. The empty
+	// value is stored, not deleted: PublishPress Revisions does not copy a deleted field to
+	// the published item on approval, so the old date would stay there.
+	if ( '' !== $date || '' === $posted ) {
+		update_post_meta( $post_id, '_nsw_theme_visible_until', $date );
+	}
+}
+
+/* --------------------------------------------------------------------------
  * Service details
  *
  * Which trade operations a service applies to: import / export / transit, as
@@ -202,6 +238,7 @@ function nsw_theme_render_service_meta_box( WP_Post $post ): void {
 		</p>
 	<?php endforeach; ?>
 	<?php
+	nsw_theme_render_visible_until_field( $post );
 }
 
 add_action( 'save_post_' . NSW_THEME_CPT_SERVICE, 'nsw_theme_save_service_meta', 10, 2 );
@@ -221,15 +258,14 @@ function nsw_theme_save_service_meta( int $post_id, WP_Post $post ): void {
 	$posted  = isset( $_POST['nsw_theme_service_type'] ) ? (array) wp_unslash( $_POST['nsw_theme_service_type'] ) : array();
 	$posted  = array_map( 'sanitize_text_field', $posted );
 	$csv     = implode( ',', array_values( array_intersect( $allowed, $posted ) ) );
-	if ( '' === $csv ) {
-		delete_post_meta( $post_id, '_nsw_theme_service_type' );
-	} else {
-		update_post_meta( $post_id, '_nsw_theme_service_type', $csv );
-	}
+	// '' and not delete: PublishPress Revisions does not carry a deleted field over to the published item.
+	update_post_meta( $post_id, '_nsw_theme_service_type', $csv );
+
+	nsw_theme_save_visible_until( $post_id );
 }
 
 /* --------------------------------------------------------------------------
- * Document file + size
+ * Document file or external address, type and size labels, visible until
  * -------------------------------------------------------------------------- */
 
 add_action(
@@ -251,6 +287,7 @@ function nsw_theme_render_document_meta_box( WP_Post $post ): void {
 	$file_id   = (int) get_post_meta( $post->ID, '_nsw_theme_doc_file_id',   true );
 	$file_type = get_post_meta( $post->ID, '_nsw_theme_doc_file_type', true );
 	$size      = get_post_meta( $post->ID, '_nsw_theme_doc_size',     true );
+	$external  = (string) get_post_meta( $post->ID, '_nsw_theme_doc_external_url', true );
 	$file_url  = $file_id ? wp_get_attachment_url( $file_id ) : '';
 
 	wp_enqueue_media();
@@ -265,6 +302,11 @@ function nsw_theme_render_document_meta_box( WP_Post $post ): void {
 		<button type="button" class="button-link" id="nsw_theme_doc_file_clear" style="margin-left:8px;<?php echo $file_id ? '' : 'display:none;'; ?>"><?php esc_html_e( 'Remove', 'nsw-theme' ); ?></button>
 	</p>
 	<p>
+		<label for="nsw_theme_doc_external_url"><strong><?php esc_html_e( 'External URL', 'nsw-theme' ); ?></strong></label><br>
+		<input type="url" id="nsw_theme_doc_external_url" name="nsw_theme_doc_external_url" value="<?php echo esc_attr( $external ); ?>" class="widefat" placeholder="https://example.org/document.pdf" aria-describedby="nsw_theme_doc_external_url_help">
+		<span class="description" id="nsw_theme_doc_external_url_help"><?php esc_html_e( 'Address of a document on another website, starting with http:// or https://. Used only when no file is attached.', 'nsw-theme' ); ?></span>
+	</p>
+	<p>
 		<label for="nsw_theme_doc_file_type"><strong><?php esc_html_e( 'File type label', 'nsw-theme' ); ?></strong></label><br>
 		<input type="text" id="nsw_theme_doc_file_type" name="nsw_theme_doc_file_type" value="<?php echo esc_attr( $file_type ); ?>" class="widefat" placeholder="PDF, DOCX, XLSX&hellip;">
 	</p>
@@ -272,6 +314,7 @@ function nsw_theme_render_document_meta_box( WP_Post $post ): void {
 		<label for="nsw_theme_doc_size"><strong><?php esc_html_e( 'Size (display)', 'nsw-theme' ); ?></strong></label><br>
 		<input type="text" id="nsw_theme_doc_size" name="nsw_theme_doc_size" value="<?php echo esc_attr( $size ); ?>" class="widefat" placeholder="1.2 MB">
 	</p>
+	<?php nsw_theme_render_visible_until_field( $post ); ?>
 	<script>
 	(function(){
 		const pick  = document.getElementById('nsw_theme_doc_file_pick');
@@ -334,6 +377,13 @@ function nsw_theme_save_document_meta( int $post_id, WP_Post $post ): void {
 			update_post_meta( $post_id, $meta, $value );
 		}
 	}
+
+	if ( isset( $_POST['nsw_theme_doc_external_url'] ) ) {
+		// An empty value is stored, not deleted, like "Visible until" above.
+		update_post_meta( $post_id, '_nsw_theme_doc_external_url', nsw_theme_sanitize_doc_external_url( wp_unslash( $_POST['nsw_theme_doc_external_url'] ) ) );
+	}
+
+	nsw_theme_save_visible_until( $post_id );
 }
 
 /* --------------------------------------------------------------------------

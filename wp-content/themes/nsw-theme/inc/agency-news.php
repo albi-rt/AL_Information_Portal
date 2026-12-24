@@ -156,8 +156,8 @@ function nsw_agency_names_in_language( string $lang ): array {
  * 1. Scoped types → agency meta
  *
  * No REST API can set or change the agency, for any user, administrators
- * included. The key is kept out of show_in_rest, so core /wp/v2 ignores it and
- * the content API (inc/rest-api.php) refuses it with HTTP 400, and its
+ * included. The key is kept out of show_in_rest, core /wp/v2 (filter below) and
+ * the content API (inc/rest-api.php) refuse it with HTTP 400, and its
  * auth_callback refuses every edit/add/delete_post_meta check (REST, XML-RPC
  * custom fields). The theme writes the value itself in section 4: an officer's
  * items take the officer's assigned agency; administrators choose it in the
@@ -181,6 +181,35 @@ add_action(
 			);
 		}
 	}
+);
+
+// Core would ignore an unregistered meta key and still answer 200 or 201. This
+// filter runs after the permission check and before anything is written, also for
+// autosaves and for each request of a batch. The block editor sends only meta
+// keys the API gave it, so never these.
+add_filter(
+	'rest_dispatch_request',
+	function ( $result, $request, $route ) {
+		if ( ! in_array( $request->get_method(), array( 'POST', 'PUT', 'PATCH' ), true ) || ! str_starts_with( $route, '/wp/v2/' ) ) {
+			return $result;
+		}
+		$meta = $request['meta'];
+		$sent = is_array( $meta ) ? array_intersect( array_column( nsw_agency_scoped_types(), 'meta' ), array_keys( $meta ) ) : array();
+		if ( ! $sent ) {
+			return $result;
+		}
+		return new WP_Error(
+			'nsw_rest_agency_not_allowed',
+			sprintf(
+				/* translators: %s: comma-separated meta keys. */
+				__( 'The agency of an item cannot be set or changed through the REST API. Remove from `meta`: %s.', 'nsw-theme' ),
+				implode( ', ', $sent )
+			),
+			array( 'status' => 400 )
+		);
+	},
+	10,
+	3
 );
 
 /* --------------------------------------------------------------------------

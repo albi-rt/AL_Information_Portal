@@ -539,7 +539,8 @@
 	function initAccordions() {
 		var items = document.querySelectorAll(".accordion__item details");
 		if (!items.length) return;
-		var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		// Reduced motion: the browser opens and closes the answers by itself, at once.
+		if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		var DURATION = 250;
 		var EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 
@@ -555,7 +556,6 @@
 			var pendingOpen = false;
 
 			summary.addEventListener("click", function (e) {
-				if (reduce) return; // let the browser handle it natively
 				e.preventDefault();
 				if (animation) animation.cancel();
 
@@ -597,7 +597,48 @@
 		});
 	}
 
+	/* Home page video. The markup has no autoplay attribute: the video starts here,
+	   and only when the visitor does not ask for reduced motion. */
+	function initHeroVideo() {
+		var video = document.querySelector("[data-hero-video]");
+		var toggle = document.querySelector("[data-hero-toggle]");
+		if (!video || !toggle) return;
+		var mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+		var stopped = false; // the visitor paused it: do not start it again by itself
+
+		function sync() {
+			toggle.setAttribute("aria-label", toggle.getAttribute(video.paused ? "data-label-play" : "data-label-pause"));
+			toggle.classList.toggle("is-paused", video.paused);
+		}
+		function start() {
+			var playing = video.play();
+			if (playing && playing.catch) playing.catch(sync); // the browser may refuse to play
+		}
+		function applyMotionSetting() {
+			if (mq.matches) {
+				video.pause();
+				if (video.currentTime > 0) video.load(); // back to the poster
+				sync(); // load() drops the pending pause event
+			} else if (!stopped) {
+				start();
+			}
+		}
+
+		video.addEventListener("play", sync);
+		video.addEventListener("pause", sync);
+		toggle.addEventListener("click", function () {
+			stopped = !video.paused;
+			if (stopped) video.pause();
+			else start();
+		});
+		(mq.addEventListener ? mq.addEventListener.bind(mq) : mq.addListener.bind(mq))("change", applyMotionSetting);
+		applyMotionSetting();
+		sync();
+		toggle.hidden = false;
+	}
+
 	ready(function () {
+		initHeroVideo();
 		initHeaderScroll();
 		initDropdowns();
 		initMobileNav();

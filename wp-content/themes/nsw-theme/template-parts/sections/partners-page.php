@@ -27,7 +27,7 @@ $render_partner_card = static function ( array $partner, string $locale ) {
 	$desc    = nsw_theme_localized( $partner['description'] ?? '', $locale );
 	$logo    = isset( $partner['logo'] ) ? nsw_theme_asset_url( (string) $partner['logo'] ) : '';
 	$logo_bg = ! empty( $partner['logoBg'] );
-	$color   = $partner['color'] ?? 'var(--muted)';
+	$color   = $partner['color'] ?? '';
 	$id      = (string) ( $partner['id'] ?? '' );
 	?>
 	<div class="card partner-card">
@@ -36,8 +36,8 @@ $render_partner_card = static function ( array $partner, string $locale ) {
 				<img src="<?php echo esc_url( $logo ); ?>" alt="<?php echo esc_attr( (string) $name ); ?>" width="172" height="34" />
 			</div>
 		<?php else :
-			$placeholder = 'world-bank' === $id ? 'WB' : ( 'cefta' === $id ? 'CEFTA' : ( 'ministry-finance' === $id ? 'MFE' : 'NAIS' ) ); ?>
-			<div class="partner-card__placeholder" style="background: <?php echo esc_attr( (string) $color ); ?>">
+			$placeholder = nsw_theme_partner_initials( $id, (string) $name ); ?>
+			<div class="partner-card__placeholder"<?php echo '' !== (string) $color ? ' style="background: ' . esc_attr( (string) $color ) . '"' : ''; ?>>
 				<?php echo esc_html( $placeholder ); ?>
 			</div>
 		<?php endif; ?>

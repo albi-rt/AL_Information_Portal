@@ -37,8 +37,9 @@ wp-content/themes/nsw-al/
 │   ├── taxonomies.php        nsw_news_category + seed terms
 │   ├── meta-boxes.php        Per-CPT fields (locale, event/doc/agency/partner details)
 │   ├── roles.php             Agency + Content Editor roles (approval workflow)
-│   ├── admin.php             Settings → contact-form recipient
-│   └── contact-form.php      REST POST /nsw-theme/v1/contact (honeypot + rate limit)
+│   ├── admin.php             Admin list columns + dashboard widget for agency users
+│   ├── site-links.php        Login link (header) + legal links (footer), settings and notices
+│   └── contact-form.php      REST POST /nsw-theme/v1/contact (honeypot + rate limit), Settings → General
 ├── assets/
 │   ├── css/main.css          Single stylesheet with design tokens at :root
 │   ├── js/main.js            Vanilla JS (no React)
@@ -97,10 +98,11 @@ The mechanism hinges on one capability: PublishPress treats a user holding `edit
 
 ## Contact form
 
-`POST /wp-json/nsw-theme/v1/contact` — vanilla `<form>` + `fetch()`, `X-WP-Nonce` header, honeypot (`<input name="website">`), 30s per-IP rate limit via transient, recipient configurable under Settings → General. File inputs are stripped from the JSON payload before submission (gotcha #8).
+`POST /wp-json/nsw-theme/v1/contact` — vanilla `<form>` + `fetch()`, `X-WP-Nonce` header, honeypot (`<input name="website">`), 30s per-IP rate limit via transient, recipient configurable under Settings, General, section "NSW Contact Form", field "Admin recipient". File inputs are stripped from the JSON payload before submission (gotcha #8).
 
 ## Before going to production
 
 - Install + activate the **PublishPress Revisions** plugin (required for the approval workflow — see above).
-- Configure the contact-form recipient under Settings → General → "NSW contact form recipient".
+- Configure the contact form recipient under Settings, General, section "NSW Contact Form", field "Admin recipient".
+- Enter the Login address and publish the End User Agreements and privacy notice pages (see `RUNNING.md`).
 - Install + activate Polylang for full multilingual (URL prefixes, hreflang, sitemap).

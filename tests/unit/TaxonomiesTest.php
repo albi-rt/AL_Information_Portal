@@ -4,15 +4,14 @@
  * the categories the theme creates on its own.
  *
  * The file adds the event type list and the document category list, creates the
- * default news categories when they are missing, and creates the default document
+ * default news and FAQ categories when they are missing, and creates the default document
  * categories when the theme is activated. The FAQ category list is registered in
  * inc/post-types.php; whether its categories are created is checked here, with the
  * other categories the theme creates.
  *
  * WordPress is not running: the registrations and the categories the file would
  * create are captured and checked. Expected behaviour comes from the Information
- * Portal Technical Specification (TSD), sections 2.2 and 2.3. Where today's code
- * differs from the TSD, the test expects the TSD and is in the group "tsd-difference".
+ * Portal Technical Specification (TSD), sections 2.2 and 2.3.
  */
 
 declare(strict_types=1);
@@ -20,7 +19,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestDox;
 
 final class TaxonomiesTest extends TestCase {
@@ -202,7 +200,7 @@ final class TaxonomiesTest extends TestCase {
 				$this->assertStringStartsWith( '[nsw-theme] ', $label, "$taxonomy label $key" );
 			}
 		}
-		$this->assertCount( 8, $this->inserted );
+		$this->assertCount( 14, $this->inserted );
 		foreach ( $this->inserted as $row ) {
 			$this->assertStringStartsWith( '[nsw-theme] ', $row['name'], $row['slug'] );
 		}
@@ -301,7 +299,6 @@ final class TaxonomiesTest extends TestCase {
 	}
 
 	/** Source: TSD 2.3.3, "nsw_faq_category (general, registration, lpco, payments, technical, agencies)". */
-	#[Group('tsd-difference')]
 	#[TestDox('The six FAQ categories general, registration, LPCO, payments, technical and agencies are created when they are missing')]
 	public function test_faq_categories_created(): void {
 		$this->run_all_content_type_setup();
@@ -309,6 +306,21 @@ final class TaxonomiesTest extends TestCase {
 			array( 'general', 'registration', 'lpco', 'payments', 'technical', 'agencies' ),
 			$this->created_slugs( 'nsw_faq_category' ),
 			'The FAQ categories are not created'
+		);
+	}
+
+	/** Source: TSD 2.3.3, "nsw_faq_category"; the public FAQ page finds a category by its slug. */
+	#[TestDox('An FAQ category that already exists is not created again, and no other category list is touched')]
+	public function test_existing_faq_category_not_created_again(): void {
+		$this->run_init( array( 'nsw_faq_category:general', 'nsw_faq_category:lpco' ) );
+		$this->assertSame(
+			array(
+				array( 'name' => 'Registration', 'taxonomy' => 'nsw_faq_category', 'slug' => 'registration' ),
+				array( 'name' => 'Payments', 'taxonomy' => 'nsw_faq_category', 'slug' => 'payments' ),
+				array( 'name' => 'Technical', 'taxonomy' => 'nsw_faq_category', 'slug' => 'technical' ),
+				array( 'name' => 'Agencies', 'taxonomy' => 'nsw_faq_category', 'slug' => 'agencies' ),
+			),
+			$this->created_rows( 'nsw_faq_category' )
 		);
 	}
 }

@@ -19,7 +19,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -63,6 +62,7 @@ final class BlocksTest extends TestCase {
 		Functions\when( 'nsw_theme_current_locale' )->justReturn( 'sq' );
 		Functions\when( 'nsw_theme_home_url' )->justReturn( 'https://nsw.test/' );
 		Functions\when( 'nsw_theme_path_url' )->alias( static fn( $key ) => 'https://nsw.test/' . $key . '/' );
+		Functions\when( 'nsw_theme_block_login_link' )->justReturn( '' );
 
 		// Another test file may already have created stand-ins for these language plugin
 		// functions in this PHP process; make them behave as "no translation, no language".
@@ -213,6 +213,18 @@ final class BlocksTest extends TestCase {
 			}
 		);
 		Functions\when( 'do_blocks' )->alias( static fn( $markup ) => '<nav>' . $markup . '</nav>' );
+		$this->stub_block_attributes();
+	}
+
+	/** Block settings are written into the markup as WordPress does it. */
+	private function stub_block_attributes(): void {
+		Functions\when( 'serialize_block_attributes' )->alias(
+			static fn( $attributes ) => str_replace(
+				array( '\\\\', '--', '<', '>', '&', '\\"' ),
+				array( '\\u005c', '\\u002d\\u002d', '\\u003c', '\\u003e', '\\u0026', '\\u0022' ),
+				(string) json_encode( $attributes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )
+			)
+		);
 	}
 
 	private function two_languages(): array {
@@ -642,7 +654,7 @@ final class BlocksTest extends TestCase {
 		$this->navigation_menus( array( 'nsw-footer-quick' => 31 ) );
 
 		$this->assertSame(
-			'<nav><!-- wp:navigation {"ref":31,"overlayMenu":"never"} /--></nav>',
+			'<nav><!-- wp:navigation {"ref":31,"overlayMenu":"never","ariaLabel":"Quick Links"} /--></nav>',
 			nsw_theme_block_nav( array( 'menu' => 'nsw-footer-quick' ) )
 		);
 	}
@@ -703,9 +715,155 @@ final class BlocksTest extends TestCase {
 		$this->navigation_menus( array( 'nsw-primary' => 7 ) );
 
 		$this->assertSame(
-			'<nav><!-- wp:navigation {"ref":7,"overlayMenu":"mobile"} /--></nav>',
+			'<nav><!-- wp:navigation {"ref":7,"overlayMenu":"mobile","ariaLabel":"Main menu"} /--></nav>',
 			nsw_theme_block_primary_nav()
 		);
+	}
+
+	/** Source: TSD 2.2.2, "Interface texts: English source in the theme, translated in Polylang". */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('Screen readers get the name of each menu in the language of the page, not its internal title')]
+	public function test_menu_names_translated(): void {
+		$this->define_object_constant();
+		$this->navigation_menus( array( 'nsw-primary' => 7, 'nsw-footer-quick' => 31, 'nsw-footer-resources' => 32 ) );
+		$albanian = array(
+			'nav.mainMenu'      => 'Menuja --> kryesore',
+			'footer.quickLinks' => 'Lidhje të Shpejta',
+			'footer.resources'  => 'Burime',
+		);
+		Functions\when( 'nsw_theme_t' )->alias( static fn( $key, $fallback = '' ) => $albanian[ $key ] ?? $fallback );
+
+		$this->assertStringContainsString( '"ariaLabel":"Menuja \u002d\u002d\u003e kryesore"', nsw_theme_block_primary_nav() );
+		$this->assertStringContainsString( '"ariaLabel":"Lidhje të Shpejta"', nsw_theme_block_nav( array( 'menu' => 'nsw-footer-quick' ) ) );
+		$this->assertStringContainsString( '"ariaLabel":"Burime"', nsw_theme_block_nav( array( 'menu' => 'nsw-footer-resources' ) ) );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('Any other menu keeps the title given to it in the editor')]
+	public function test_other_menu_keeps_its_title(): void {
+		$this->define_object_constant();
+		$this->navigation_menus( array( 'agency-links' => 50 ) );
+
+		$this->assertSame(
+			'<nav><!-- wp:navigation {"ref":50,"overlayMenu":"never"} /--></nav>',
+			nsw_theme_block_nav( array( 'menu' => 'agency-links' ) )
+		);
+	}
+
+	/** Source: TSD 2.2.2, "switcher (SQ, EN) on every page"; test case TC-UI-052, steps 4 and 10. */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('The main menu also holds the language switcher and the Login link, after its items, because the open phone menu covers the header')]
+	public function test_primary_menu_holds_switcher_and_login(): void {
+		$this->define_object_constant();
+		$this->navigation_menus( array( 'nsw-primary' => 7, 'nsw-footer-quick' => 31 ) );
+		Functions\when( 'pll_the_languages' )->justReturn( $this->two_languages() );
+		Functions\when( 'nsw_theme_block_login_link' )->justReturn( '<a href="https://app.example.test/">Hyr</a>' );
+		$hook  = 'block_core_navigation_render_inner_blocks';
+		$items = null;
+		Functions\when( 'do_blocks' )->alias(
+			static function () use ( $hook, &$items ) {
+				$items = array( 'item 1', 'item 2' );
+				foreach ( nsw_test_hook_registrations( $hook ) as $reg ) {
+					$items = $reg['callback']( $items );
+				}
+				return '<nav></nav>';
+			}
+		);
+
+		$this->assertSame( '<nav></nav>', nsw_theme_block_primary_nav() );
+
+		$html = '<div class="site-header__menu-extras">' . nsw_theme_block_language_switcher() . '<a href="https://app.example.test/">Hyr</a></div>';
+		$this->assertSame( array( 'item 1', 'item 2' ), array_slice( $items, 0, 2 ) );
+		$this->assertCount( 3, $items );
+		$this->assertSame( 'core/html', $items[2]['blockName'] );
+		$this->assertSame( array( $html ), $items[2]['innerContent'] );
+		$this->assertStringContainsString( 'aria-current="true">SQ</a>', $html );
+		$this->assertStringNotContainsString( ' id=', $html );
+
+		// Only the main menu: the addition is taken away again before any other menu is made.
+		$added   = nsw_test_hook_registrations( $hook );
+		$removed = $GLOBALS['nsw_test_removed_hooks'][ $hook ] ?? array();
+		$this->assertCount( 1, $added );
+		$this->assertSame( array_column( $added, 'callback' ), array_column( $removed, 'callback' ) );
+		$this->assertSame( array_column( $added, 'priority' ), array_column( $removed, 'priority' ) );
+		nsw_theme_block_nav( array( 'menu' => 'nsw-footer-quick' ) );
+		$this->assertCount( 1, nsw_test_hook_registrations( $hook ) );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	#[TestDox('Without languages and without a Login address nothing is added to the main menu')]
+	public function test_primary_menu_without_switcher_and_login(): void {
+		$this->define_object_constant();
+		$this->navigation_menus( array( 'nsw-primary' => 7 ) );
+
+		nsw_theme_block_primary_nav();
+
+		$this->assertSame( array(), nsw_test_hook_registrations( 'block_core_navigation_render_inner_blocks' ) );
+	}
+
+	/* --------------------------------------------------- skip link and search box */
+
+	/** Source: TSD 2.2.3, "Skip link"; the theme has its own, in the language of the page. */
+	#[TestDox('The skip link that WordPress adds by itself is turned off, so that each page has only one')]
+	public function test_wordpress_skip_link_removed(): void {
+		// WordPress adds it with priority 10; with another priority it would stay.
+		$this->assertContains(
+			array( 'callback' => 'the_block_template_skip_link', 'priority' => 10 ),
+			$GLOBALS['nsw_test_removed_hooks']['wp_footer'] ?? array()
+		);
+	}
+
+	/** Source: TSD 2.2.3, "Skip link"; TSD 2.2.2, interface texts per language. */
+	#[TestDox('The skip link leads to the page content and is in the language of the page')]
+	public function test_skip_link(): void {
+		$this->assertSame(
+			'<a class="skip-link screen-reader-text" href="#site-main">Skip to content</a>',
+			nsw_theme_block_skip_link()
+		);
+
+		Functions\when( 'nsw_theme_t' )->alias( static fn( $key, $fallback = '' ) => 'common.skipToContent' === $key ? 'Kalo te <b>përmbajtja</b>' : $fallback );
+		$this->assertSame(
+			'<a class="skip-link screen-reader-text" href="#site-main">Kalo te &lt;b&gt;përmbajtja&lt;/b&gt;</a>',
+			nsw_theme_block_skip_link()
+		);
+	}
+
+	/** Source: TSD 2.2.2, interface texts per language. */
+	#[TestDox('The label and the button of the search box on the results page are in the language of the page')]
+	public function test_search_form(): void {
+		$this->stub_block_attributes();
+		Functions\when( 'do_blocks' )->returnArg( 1 );
+		Functions\when( 'nsw_theme_t' )->alias( static fn( $key, $fallback = '' ) => 'common.search' === $key ? 'Kërko' : $fallback );
+
+		$this->assertSame(
+			'<!-- wp:search {"label":"Kërko","showLabel":false,"buttonText":"Kërko"} /-->',
+			nsw_theme_block_search_form()
+		);
+	}
+
+	/** Source: TSD 2.2.2 and 2.2.3. */
+	#[TestDox('The header, footer and search templates hold no fixed English text or sign-in address')]
+	public function test_templates_use_the_translated_blocks(): void {
+		$header = (string) file_get_contents( NSW_TEST_THEME_DIR . 'parts/header.html' );
+		$footer = (string) file_get_contents( NSW_TEST_THEME_DIR . 'parts/footer.html' );
+		$search = (string) file_get_contents( NSW_TEST_THEME_DIR . 'templates/search.html' );
+
+		$this->assertStringContainsString( '<!-- wp:nsw-theme/skip-link /-->', $header );
+		$this->assertStringContainsString( '<!-- wp:nsw-theme/login-link /-->', $header );
+		$this->assertStringContainsString( '<!-- wp:nsw-theme/legal-links /-->', $footer );
+		$this->assertStringContainsString( '<!-- wp:nsw-theme/search-form /-->', $search );
+		$this->assertStringNotContainsString( 'wp-login', $header );
+		foreach ( array( $header, $footer, $search ) as $template ) {
+			$markup = (string) preg_replace( '/<!--.*?-->/s', '', $template );
+			$this->assertSame( '', trim( strip_tags( $markup ) ) );
+			$this->assertStringNotContainsString( 'Search"', $template );
+		}
 	}
 
 	/* ---------------------------------------------------------- language switcher */
@@ -978,7 +1136,6 @@ final class BlocksTest extends TestCase {
 	}
 
 	/** Source: TSD 2.2.3, "the muted home page video has a pause button". */
-	#[Group('tsd-difference')]
 	#[TestDox('The home page video comes with a button to pause it')]
 	public function test_home_video_has_pause_button(): void {
 		$this->render_real_template_parts();
@@ -988,6 +1145,52 @@ final class BlocksTest extends TestCase {
 
 		$this->assertStringContainsString( '<video', $html );
 		$this->assertMatchesRegularExpression( '/<button\b/i', $html );
+	}
+
+	/** Source: TSD 2.2.3, "the muted home page video has a pause button". */
+	#[TestDox('The video button carries its two names, pause and play, in the language of the page')]
+	public function test_home_video_button_names(): void {
+		$this->render_real_template_parts();
+		Functions\when( 'get_option' )->justReturn( 0 );
+		Functions\when( 'nsw_theme_t' )->alias(
+			static fn( $key, $fallback = '' ) => array(
+				'hero.pauseVideo' => 'Ndalo "videon"',
+				'hero.playVideo'  => 'Luaj videon',
+			)[ $key ] ?? $fallback
+		);
+
+		$html = nsw_theme_block_hero_home();
+
+		$this->assertSame( 1, preg_match( '#<button\b([^>]*)>#', $html, $button ) );
+		$this->assertStringContainsString( 'type="button"', $button[1] );
+		$this->assertStringContainsString( 'aria-label="Ndalo &quot;videon&quot;"', $button[1] );
+		$this->assertStringContainsString( 'data-label-pause="Ndalo &quot;videon&quot;"', $button[1] );
+		$this->assertStringContainsString( 'data-label-play="Luaj videon"', $button[1] );
+	}
+
+	/** Source: TSD 2.2.3, the home page video "does not play under reduced motion". */
+	#[TestDox('The video does not start by itself: the page script starts it only when reduced motion is not asked for')]
+	public function test_home_video_is_started_by_the_script(): void {
+		$this->render_real_template_parts();
+		Functions\when( 'get_option' )->justReturn( 0 );
+
+		$html = nsw_theme_block_hero_home();
+
+		$this->assertSame( 1, preg_match( '#<video\b([^>]*)>#', $html, $video ) );
+		$this->assertStringNotContainsString( 'autoplay', $video[1] );
+		$this->assertStringContainsString( 'data-hero-video', $video[1] );
+		$this->assertMatchesRegularExpression( '#\sposter="[^"]+"#', $video[1] );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('A still picture in the home page banner has no pause button')]
+	public function test_home_picture_has_no_pause_button(): void {
+		$this->render_real_template_parts();
+		Functions\when( 'get_option' )->justReturn( 0 );
+
+		$html = nsw_theme_block_hero_home( array( 'bgMedia' => 'https://nsw.test/port.jpg', 'bgMediaMime' => 'image/jpeg' ) );
+
+		$this->assertStringNotContainsString( '<button', $html );
 	}
 
 	/* --------------------------------------------------------------- statistics */
@@ -1194,7 +1397,144 @@ final class BlocksTest extends TestCase {
 		$this->assertSame( 'en', $this->parts[1]['vars']['nsw_theme_card_locale'] );
 		$this->assertSame( array(), $this->parts[1]['vars']['nsw_theme_card_data'] );
 		$this->assertSame( array( 'part', 'part', 'reset' ), $this->calls );
-		$this->assertSame( array( 'mid_size' => 1, 'prev_text' => 'Previous', 'next_text' => 'Next' ), $pagination );
+		$this->assertSame(
+			array(
+				'mid_size'           => 1,
+				'prev_text'          => 'Previous',
+				'next_text'          => 'Next',
+				'screen_reader_text' => 'News pages',
+				'aria_label'         => 'News pages',
+			),
+			$pagination
+		);
+	}
+
+	/* -------------------------------- headings and titles of results and categories */
+
+	/** The requested page: 'search', 'category', 'archive' (another archive), '404' or '' (any other page). */
+	private function requested( string $kind, string $text = '' ): void {
+		Functions\when( 'is_search' )->justReturn( 'search' === $kind );
+		Functions\when( 'is_category' )->justReturn( 'category' === $kind );
+		Functions\when( 'is_archive' )->justReturn( in_array( $kind, array( 'category', 'archive' ), true ) );
+		Functions\when( 'is_404' )->justReturn( '404' === $kind );
+		Functions\when( 'get_search_query' )->alias( static fn( $escaped = true ) => $escaped ? htmlspecialchars( $text, ENT_QUOTES ) : $text );
+		Functions\when( 'get_queried_object' )->justReturn( 'category' === $kind ? (object) array( 'term_id' => 5, 'name' => $text ) : null );
+		Functions\when( 'get_the_archive_title' )->justReturn( $text );
+		Functions\when( 'wp_kses_post' )->returnArg( 1 );
+		// Category names are translated like the other theme texts.
+		Functions\when( 'translate' )->alias( static fn( $name, $domain = 'default' ) => 'nsw-theme' === $domain && 'Announcements' === $name ? 'Njoftime' : $name );
+	}
+
+	private function albanian_titles(): void {
+		$albanian = array(
+			'searchPage.title'       => 'Rezultatet e kërkimit për: "%s"',
+			'newsPage.categoryTitle' => 'Kategoria: %s',
+			'notFound.title'         => 'Faqja nuk u gjet',
+			'common.pageNumber'      => 'Faqja %s',
+		);
+		Functions\when( 'nsw_theme_t' )->alias( static fn( $key, $fallback = '' ) => $albanian[ $key ] ?? $fallback );
+	}
+
+	/** Title of the browser tab, after the theme's change of the WordPress parts. */
+	private function title_parts( array $parts ): array {
+		$callbacks = $this->blocks_callbacks( 'document_title_parts' );
+		$this->assertCount( 1, $callbacks );
+		return $callbacks[0]( $parts );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts"; test case TC-FT-250. */
+	#[TestDox('The heading of the search results is in the language of the page, and the search term cannot break it')]
+	public function test_search_heading(): void {
+		$this->requested( 'search', 'NSW' );
+		$this->assertSame( '<h1 class="wp-block-query-title">Search results for: &quot;NSW&quot;</h1>', nsw_theme_block_query_title() );
+
+		$this->albanian_titles();
+		$this->requested( 'search', '<b>50%s</b> & "x"' );
+		$this->assertSame(
+			'<h1 class="wp-block-query-title">Rezultatet e kërkimit për: &quot;&lt;b&gt;50%s&lt;/b&gt; &amp; &quot;x&quot;&quot;</h1>',
+			nsw_theme_block_query_title()
+		);
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts"; test case TC-FT-250. */
+	#[TestDox('The heading of a news category is in the language of the page, the category name included')]
+	public function test_category_heading(): void {
+		$this->requested( 'category', 'Announcements' );
+		$this->assertSame( '<h1 class="wp-block-query-title">Category: Njoftime</h1>', nsw_theme_block_query_title() );
+
+		$this->albanian_titles();
+		$this->assertSame( '<h1 class="wp-block-query-title">Kategoria: Njoftime</h1>', nsw_theme_block_query_title() );
+
+		$this->requested( 'category', 'Import <i>' );
+		$this->assertSame( '<h1 class="wp-block-query-title">Kategoria: Import &lt;i&gt;</h1>', nsw_theme_block_query_title() );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('Other archives keep the heading of WordPress, and any other page has none')]
+	public function test_other_headings(): void {
+		$this->requested( 'archive', 'Month: <span>December 2026</span>' );
+		$this->assertSame( '<h1 class="wp-block-query-title">Month: <span>December 2026</span></h1>', nsw_theme_block_query_title() );
+
+		$this->requested( '' );
+		$this->assertSame( '', nsw_theme_block_query_title() );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts"; test case TC-FT-250, step 2, "the page title". */
+	#[TestDox('The browser title of search results, news categories, the 404 page and later pages is in the language of the page')]
+	public function test_browser_titles(): void {
+		$this->albanian_titles();
+		$wordpress = array( 'title' => 'English', 'site' => 'NSW Albania' );
+
+		$this->requested( 'search', '<b>"NSW"' );
+		$this->assertSame( array( 'title' => 'Rezultatet e kërkimit për: &quot;&lt;b&gt;&quot;NSW&quot;&quot;', 'site' => 'NSW Albania' ), $this->title_parts( $wordpress ) );
+
+		$this->requested( 'category', 'Announcements' );
+		$this->assertSame( array( 'title' => 'Kategoria: Njoftime', 'site' => 'NSW Albania' ), $this->title_parts( $wordpress ) );
+
+		$this->requested( '404' );
+		$this->assertSame( array( 'title' => 'Faqja nuk u gjet', 'site' => 'NSW Albania' ), $this->title_parts( $wordpress ) );
+
+		$this->requested( '' );
+		$this->assertSame( $wordpress, $this->title_parts( $wordpress ) );
+
+		$this->query_vars = array( 'paged' => 2, 'page' => 0 );
+		$this->assertSame(
+			array( 'title' => 'Lajme', 'page' => 'Faqja 2', 'site' => 'NSW Albania' ),
+			$this->title_parts( array( 'title' => 'Lajme', 'page' => 'Page 2', 'site' => 'NSW Albania' ) )
+		);
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts". */
+	#[TestDox('The search results page and the archive page take their heading from the theme, not from WordPress')]
+	public function test_templates_use_the_theme_heading(): void {
+		foreach ( array( 'search', 'archive' ) as $template ) {
+			$html = (string) file_get_contents( NSW_TEST_THEME_DIR . "templates/$template.html" );
+			$this->assertSame( 1, substr_count( $html, '<!-- wp:nsw-theme/query-title /-->' ), $template );
+			$this->assertStringNotContainsString( 'wp:query-title', $html, $template );
+		}
+	}
+
+	/** Source: TSD 2.2.3, Screens: "search results". */
+	#[TestDox('When a search finds nothing, the results page says so in the language of the page')]
+	public function test_search_without_results(): void {
+		$this->spy_template_parts();
+		$GLOBALS['wp_query'] = $this->main_query( array() );
+		Functions\when( 'is_search' )->justReturn( true );
+
+		$this->assertStringContainsString( '>Nothing was found. Try another search term.</p>', nsw_theme_block_news_list() );
+
+		Functions\when( 'nsw_theme_t' )->alias( static fn( $key, $fallback = '' ) => 'searchPage.noResults' === $key ? 'Nuk u gjet <asgjë>.' : $fallback );
+		$this->assertStringContainsString( '>Nuk u gjet &lt;asgjë&gt;.</p>', nsw_theme_block_news_list() );
+		$this->assertSame( array(), $this->parts );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('An empty news list or archive shows nothing')]
+	public function test_empty_archive(): void {
+		$GLOBALS['wp_query'] = $this->main_query( array() );
+		Functions\when( 'is_search' )->justReturn( false );
+
+		$this->assertSame( '', nsw_theme_block_news_list() );
 	}
 
 	/* ----------------------------------------------- single article and guide */
@@ -1339,6 +1679,11 @@ final class BlocksTest extends TestCase {
 				'nsw-theme/news-latest',
 				'nsw-theme/partners',
 				'nsw-theme/cta',
+				'nsw-theme/skip-link',
+				'nsw-theme/login-link',
+				'nsw-theme/legal-links',
+				'nsw-theme/search-form',
+				'nsw-theme/query-title',
 				'nsw-theme/footer-text',
 				'nsw-theme/nav',
 			),
@@ -1350,6 +1695,24 @@ final class BlocksTest extends TestCase {
 			$this->assertNotSame( '', $args['title'], $name );
 		}
 		$this->assertSame( 'NSW Stats', $registered['nsw-theme/stats']['title'] );
+	}
+
+	/** Source: TSD 2.1.1, page building in the Site Editor. */
+	#[TestDox('The editor knows every theme block, so that none shows as an unsupported block')]
+	public function test_editor_knows_every_block(): void {
+		$script  = (string) file_get_contents( NSW_TEST_THEME_DIR . 'assets/js/editor-preview.js' );
+		$code    = (string) file_get_contents( NSW_TEST_THEME_DIR . 'inc/data-blocks.php' );
+		preg_match_all( "#'(nsw-theme/[a-z-]+)'\s*=> array\( 'nsw_theme_block_#", $code, $data_blocks );
+		$this->assertNotEmpty( $data_blocks[1] );
+
+		$missing = array();
+		foreach ( array_merge( array_keys( $this->register_blocks() ), $data_blocks[1] ) as $name ) {
+			// Blocks with editable fields reach the script as window.NSW_BLOCKS.
+			if ( ! isset( nsw_theme_block_fields()[ $name ] ) && ! str_contains( $script, "[ '$name', " ) && ! str_contains( $script, "register( '$name', " ) ) {
+				$missing[] = $name;
+			}
+		}
+		$this->assertSame( array(), $missing );
 	}
 
 	/** Source: theme behaviour, not specified in the TSD. */
@@ -1382,6 +1745,7 @@ final class BlocksTest extends TestCase {
 		$fixed      = array(
 			'brand-logo', 'footer-logo', 'footer-contact', 'page-hero', 'primary-nav',
 			'language-switcher', 'news-list', 'single-post', 'single-service', 'not-found',
+			'skip-link', 'login-link', 'legal-links', 'search-form', 'query-title',
 		);
 
 		foreach ( $fixed as $short ) {

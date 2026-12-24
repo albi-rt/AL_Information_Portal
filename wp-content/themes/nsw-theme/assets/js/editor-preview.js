@@ -32,6 +32,7 @@
 	var TextControl     = wp.components.TextControl;
 	var TextareaControl = wp.components.TextareaControl;
 	var Button          = wp.components.Button;
+	var Placeholder     = wp.components.Placeholder;
 
 	var CONFIG = window.NSW_BLOCKS || {};
 
@@ -165,7 +166,23 @@
 		} );
 	}
 
-	function makeEdit( name, fields ) {
+	/** Preview in words, for a block that has nothing to show in the editor. */
+	function textPreview( title, text ) {
+		return function () {
+			return el( Placeholder, { label: title, instructions: text } );
+		};
+	}
+
+	/**
+	 * `preview` (optional) says when the block shows nothing: { empty: text } shows the
+	 * text only when the server returns no markup, { always: text } in place of the
+	 * markup, for a block that the page itself keeps hidden.
+	 */
+	function makeEdit( name, title, fields, preview ) {
+		var ssrProps = {};
+		if ( preview && preview.empty ) {
+			ssrProps.EmptyResponsePlaceholder = textPreview( title, preview.empty );
+		}
 		return function ( props ) {
 			// useBlockProps() applies the Dimensions (spacing) styles to THIS
 			// wrapper in the editor. So we render the server preview WITHOUT the
@@ -183,12 +200,14 @@
 						)
 					  )
 					: null,
-				el( 'div', blockProps, el( SSR, { block: name, attributes: ssrAttrs } ) )
+				el( 'div', blockProps, ( preview && preview.always )
+					? textPreview( title, preview.always )()
+					: el( SSR, Object.assign( { block: name, attributes: ssrAttrs }, ssrProps ) ) )
 			);
 		};
 	}
 
-	function register( name, title, attributes, fields, supports ) {
+	function register( name, title, attributes, fields, supports, preview ) {
 		if ( wp.blocks.getBlockType( name ) ) {
 			return;
 		}
@@ -198,7 +217,7 @@
 			category: 'nsw-theme',
 			attributes: attributes || {},
 			supports: supports || {},
-			edit: makeEdit( name, fields ),
+			edit: makeEdit( name, title, fields, preview ),
 			save: function () { return null; },
 		} );
 	}
@@ -213,25 +232,34 @@
 		register( name, c.title || name, attrsFromFields( c.fields ), c.fields, SECTION_SUPPORTS );
 	} );
 
-	// 2) Structural / data blocks — preview only, no user fields.
+	// 2) Structural / data blocks — preview only, no user fields. The third item is
+	// the text for a block that can show nothing in the editor (see makeEdit()).
 	[
-		[ 'nsw-theme/primary-nav', 'NSW Primary Navigation' ],
-		[ 'nsw-theme/language-switcher', 'NSW Language Switcher' ],
+		[ 'nsw-theme/skip-link', 'NSW Skip Link', { always: 'Hidden link to the page content. It appears when a visitor presses the Tab key.' } ],
+		[ 'nsw-theme/brand-logo', 'NSW Brand Logo (header)' ],
+		[ 'nsw-theme/primary-nav', 'NSW Primary Navigation', { empty: 'The menu "NSW Primary" was not found under Navigation.' } ],
+		[ 'nsw-theme/language-switcher', 'NSW Language Switcher', { empty: 'SQ and EN links. They appear when Polylang has languages.' } ],
+		[ 'nsw-theme/login-link', 'NSW Login Link (header)', { empty: 'The Login button appears when the Login address is entered under Settings, General.' } ],
 		[ 'nsw-theme/page-hero', 'NSW Page Hero' ],
-		[ 'nsw-theme/news-list', 'NSW News List' ],
-		[ 'nsw-theme/single-post', 'NSW Single Article' ],
+		[ 'nsw-theme/search-form', 'NSW Search Form' ],
+		[ 'nsw-theme/query-title', 'NSW Search and Archive Title', { empty: 'Heading of the search results, a news category or another archive.' } ],
+		[ 'nsw-theme/news-list', 'NSW News List', { empty: 'The news of the page: all news, a category or the search results.' } ],
+		[ 'nsw-theme/single-post', 'NSW Single Article', { empty: 'The news article that the visitor opens.' } ],
+		[ 'nsw-theme/single-service', 'NSW Single Service', { empty: 'The service guide that the visitor opens.' } ],
 		[ 'nsw-theme/not-found', 'NSW Not Found (404)' ],
 		[ 'nsw-theme/footer-logo', 'NSW Footer Logo' ],
 		[ 'nsw-theme/footer-contact', 'NSW Footer Contact' ],
+		[ 'nsw-theme/legal-links', 'NSW Legal Links (footer)', { empty: 'Links to the End User Agreements and the privacy notice. Each one appears when its page is published.' } ],
 		// Data-driven page blocks. (partners-page is registered from NSW_BLOCKS
 		// below because it has editable "Private Sector" fields.)
 		[ 'nsw-theme/agencies', 'NSW Agencies (full list)' ],
 		[ 'nsw-theme/faq', 'NSW FAQ' ],
 		[ 'nsw-theme/documents', 'NSW Documents' ],
 		[ 'nsw-theme/events', 'NSW Events' ],
+		[ 'nsw-theme/services', 'NSW Trade Services' ],
 		[ 'nsw-theme/contact-form', 'NSW Contact Form' ],
 	].forEach( function ( b ) {
-		register( b[0], b[1], {} );
+		register( b[0], b[1], {}, undefined, undefined, b[2] );
 	} );
 
 	// Attribute-driven structural blocks (config, not user-facing fields).
@@ -240,8 +268,8 @@
 		tag:  { type: 'string', default: 'p' },
 		cls:  { type: 'string', default: '' },
 		year: { type: 'boolean', default: false },
-	} );
+	}, undefined, undefined, { empty: 'No text is chosen for this block.' } );
 	register( 'nsw-theme/nav', 'NSW Navigation Menu', {
 		menu: { type: 'string', default: '' },
-	} );
+	}, undefined, undefined, { empty: 'No menu is chosen, or the chosen menu was not found under Navigation.' } );
 } )( window.wp );

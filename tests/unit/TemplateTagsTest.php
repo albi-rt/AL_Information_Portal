@@ -155,12 +155,20 @@ final class TemplateTagsTest extends TestCase {
 		$this->assertSame( array( 'sq' => 'sherbime', 'en' => 'services' ), nsw_theme_path_slugs()['services'] );
 	}
 
+	/** Source: TSD 2.2.3, Screens: "End User Agreements, Privacy notice". */
+	#[TestDox('The End User Agreements and the privacy notice have an Albanian and an English address')]
+	public function test_legal_page_addresses(): void {
+		$slugs = nsw_theme_path_slugs();
+		$this->assertSame( array( 'sq' => 'kushtet-e-perdorimit', 'en' => 'end-user-agreements' ), $slugs['end-user-agreements'] );
+		$this->assertSame( array( 'sq' => 'njoftimi-i-privatesise', 'en' => 'privacy-notice' ), $slugs['privacy-notice'] );
+	}
+
 	/** Source: TSD 2.2.2, "Slugs and menus per language". */
 	#[TestDox('Every section has an address in Albanian and in English, and the home page has none')]
 	public function test_every_section_has_both_addresses(): void {
 		$slugs = nsw_theme_path_slugs();
 		$this->assertSame(
-			array( 'home', 'about', 'how-it-works', 'agencies', 'partners', 'faq', 'documents', 'services', 'news', 'events', 'contact', 'support' ),
+			array( 'home', 'about', 'how-it-works', 'agencies', 'partners', 'faq', 'documents', 'services', 'news', 'events', 'contact', 'support', 'end-user-agreements', 'privacy-notice' ),
 			array_keys( $slugs )
 		);
 		foreach ( $slugs as $key => $by_language ) {
@@ -484,5 +492,15 @@ final class TemplateTagsTest extends TestCase {
 		nsw_theme_render_select( self::category_select( array( 'id' => '' ) ) );
 		nsw_theme_render_select( self::category_select( array( 'name' => '' ) ) );
 		nsw_theme_render_select( array() );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('A partner without a logo shows its own short name, never the one of another partner')]
+	public function test_partner_initials(): void {
+		$this->assertSame( 'NAIS', nsw_theme_partner_initials( 'nais', 'NAIS — National Agency for Information Society' ) );
+		$this->assertSame( 'WB', nsw_theme_partner_initials( 'world-bank', 'World Bank / IFC' ) );
+		$this->assertSame( 'ÇS', nsw_theme_partner_initials( 'other', 'çelësi & Shqipëria' ) );
+		$this->assertSame( 'EDAE', nsw_theme_partner_initials( '', 'European Development and Economic Trust Fund' ) );
+		$this->assertSame( '', nsw_theme_partner_initials( '', '' ) );
 	}
 }

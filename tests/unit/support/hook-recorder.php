@@ -8,8 +8,8 @@
  *     $cb = nsw_test_hook_callback( 'rest_api_init' );
  *     $cb();
  *
- * Defined before Brain Monkey's own hook functions, which only define add_action and
- * add_filter when they do not exist yet. The other hook functions (apply_filters,
+ * Defined before Brain Monkey's own hook functions, which only define add_action,
+ * add_filter, remove_action and remove_filter when they do not exist yet. The other hook functions (apply_filters,
  * do_action, has_action, ...) still come from Brain Monkey.
  */
 
@@ -31,6 +31,35 @@ if ( ! function_exists( 'add_filter' ) ) {
 if ( ! function_exists( 'add_action' ) ) {
 	function add_action( $hook_name, $callback, $priority = 10, $accepted_args = 1 ) {
 		return add_filter( $hook_name, $callback, $priority, $accepted_args );
+	}
+}
+
+// Removed callbacks are recorded too, because the theme removes a WordPress one while it
+// loads. The rest is what Brain Monkey does, so expectRemoved() keeps working.
+$GLOBALS['nsw_test_removed_hooks'] = array();
+
+function nsw_test_record_removal( string $hook_name, $callback, $priority ): void {
+	$GLOBALS['nsw_test_removed_hooks'][ $hook_name ][] = array(
+		'callback' => $callback,
+		'priority' => (int) $priority,
+	);
+}
+
+if ( ! function_exists( 'remove_filter' ) ) {
+	function remove_filter( $hook_name, $callback, $priority = 10 ) {
+		nsw_test_record_removal( $hook_name, $callback, $priority );
+		$container = \Brain\Monkey\Container::instance();
+		$container->hookExpectationExecutor()->executeRemoveFilter( $hook_name, array( $callback, $priority ) );
+		return $container->hookStorage()->removeFromAdded( \Brain\Monkey\Hook\HookStorage::FILTERS, $hook_name, array( $callback, $priority ) );
+	}
+}
+
+if ( ! function_exists( 'remove_action' ) ) {
+	function remove_action( $hook_name, $callback, $priority = 10 ) {
+		nsw_test_record_removal( $hook_name, $callback, $priority );
+		$container = \Brain\Monkey\Container::instance();
+		$container->hookExpectationExecutor()->executeRemoveAction( $hook_name, array( $callback, $priority ) );
+		return $container->hookStorage()->removeFromAdded( \Brain\Monkey\Hook\HookStorage::ACTIONS, $hook_name, array( $callback, $priority ) );
 	}
 }
 

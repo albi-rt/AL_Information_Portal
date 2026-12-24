@@ -19,7 +19,6 @@ declare(strict_types=1);
 namespace NSW\Tests\Unit;
 
 use Brain\Monkey\Functions;
-use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -489,15 +488,182 @@ final class I18nTest extends TestCase {
 	/**
 	 * Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts".
 	 *
-	 * The FAQ page shows this text when a search or category filter finds nothing. The theme
-	 * gives it with a built-in English text under a name that is missing from its English texts,
-	 * so it is never offered for translation and stays in English on Albanian pages.
+	 * The FAQ page shows this text when a search or category filter finds nothing.
 	 */
-	#[Group('tsd-difference')]
 	#[TestDox('The message the FAQ page shows when a search finds nothing is offered for translation into Albanian')]
 	public function test_faq_no_results_message_registered(): void {
 		$values = array_column( $this->run_string_registration( self::english_catalogue() ), 'value' );
 		$this->assertContains( 'No results. Try a different search term or category.', $values );
+	}
+
+	/** The PHP files of the theme that print texts on public pages. */
+	private static function public_page_files(): array {
+		$files = array( 'index.php', 'header.php', 'footer.php', 'page.php', 'page-wide.php' );
+		foreach ( array( 'blocks', 'data-blocks', 'contact-mantis', 'enqueue', 'site-links' ) as $name ) {
+			$files[] = "inc/$name.php";
+		}
+		$parts = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( NSW_TEST_THEME_DIR . 'template-parts', \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $parts as $part ) {
+			$files[] = substr( (string) $part, strlen( NSW_TEST_THEME_DIR ) );
+		}
+		return $files;
+	}
+
+	/**
+	 * Source: TSD 2.2.2, "Interface texts: English source in the theme, translated in Polylang";
+	 * TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts".
+	 *
+	 * Reads the source of the public pages: a text that is missing from the English texts is
+	 * never offered for translation and stays in English on Albanian pages.
+	 */
+	#[TestDox('Every interface text written in the code of the public pages is offered for translation into Albanian')]
+	public function test_every_text_in_page_code_is_registered(): void {
+		$registered = nsw_theme_flatten_strings( self::english_catalogue() );
+		$admin_only = array(
+			'NSW Theme', // Block category in the editor.
+			'Service guide', // Block pattern in the editor.
+			'Starter structure for a Trade Service guide: intro, steps, required documents, fees, processing time and contact.',
+		);
+		$quoted  = "'((?:[^'\\\\]|\\\\.)*)'";
+		$missing = array();
+		foreach ( self::public_page_files() as $file ) {
+			$code = (string) file_get_contents( NSW_TEST_THEME_DIR . $file );
+			preg_match_all( "/nsw_theme_t\(\s*$quoted\s*,\s*$quoted/", $code, $named, PREG_SET_ORDER );
+			foreach ( $named as $text ) {
+				if ( '' !== $text[2] && ! isset( $registered[ $text[1] ] ) ) {
+					$missing[] = "$file: $text[1]";
+				}
+			}
+			if ( 'inc/site-links.php' === $file ) {
+				continue; // Its plain texts are for the settings screen; page texts go through nsw_theme_t().
+			}
+			preg_match_all( "/(?:__|_e|esc_html__|esc_html_e|esc_attr__|esc_attr_e)\(\s*$quoted\s*,\s*'nsw-theme'/", $code, $plain, PREG_SET_ORDER );
+			foreach ( $plain as $text ) {
+				$text = stripslashes( $text[1] );
+				if ( ! in_array( $text, $registered, true ) && ! in_array( $text, $admin_only, true ) ) {
+					$missing[] = "$file: $text";
+				}
+			}
+		}
+		$this->assertSame( array(), array_values( array_unique( $missing ) ) );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts"; TSD 2.4.2, confirmation email. */
+	#[TestDox('The texts of the confirmation email, the header, the search page and the default news categories are offered for translation into Albanian')]
+	public function test_other_public_texts_registered(): void {
+		$values = array_column( $this->run_string_registration( self::english_catalogue() ), 'value' );
+		$texts  = array(
+			"We've received your message",
+			'Hi %s,',
+			'Thank you for contacting <strong>%1$s</strong>. Your message has been received and assigned reference <strong>%2$s</strong>.',
+			'Your message:',
+			'Login',
+			'Skip to content',
+			'Main menu',
+			'End User Agreements',
+			'Privacy notice',
+			'Nothing was found. Try another search term.',
+			'Pause video',
+			'Play video',
+			'Uncategorized',
+			'Announcements',
+			'Updates',
+			'Events',
+			'Partners',
+		);
+		$this->assertSame( array(), array_values( array_diff( $texts, $values ) ) );
+	}
+
+	/** Source: TSD 2.2.2, "Interface texts: English source in the theme, translated in Polylang". */
+	#[TestDox('Each Albanian text the theme delivers belongs to an English text of the theme, differs from it and keeps its placeholders and tags')]
+	public function test_delivered_albanian_texts(): void {
+		$english  = array_values( nsw_theme_flatten_strings( self::english_catalogue() ) );
+		$albanian = require NSW_TEST_THEME_DIR . 'languages/seed-sq.php';
+
+		$this->assertSame( array(), array_values( array_diff( array_keys( $albanian ), $english ) ), 'Unknown English texts' );
+		foreach ( $albanian as $en => $sq ) {
+			$this->assertNotSame( '', trim( $sq ), $en );
+			$this->assertNotSame( $en, $sq );
+			preg_match_all( '/%(?:\d\$)?s|<[^>]+>|\{\w+\}/', $en, $in_english );
+			preg_match_all( '/%(?:\d\$)?s|<[^>]+>|\{\w+\}/', $sq, $in_albanian );
+			$this->assertSame( $in_english[0], $in_albanian[0], $en );
+		}
+		$this->assertSame( 'Filtro sipas operacionit', $albanian['Filter by operation'] );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts"; test case TC-FT-250. */
+	#[TestDox('The page links, the search and category headings and the reviewed messages have the agreed Albanian texts')]
+	public function test_agreed_albanian_texts(): void {
+		$albanian = require NSW_TEST_THEME_DIR . 'languages/seed-sq.php';
+		$agreed   = array(
+			'News pages'                        => 'Faqet e lajmeve',
+			'Page %s'                           => 'Faqja %s',
+			'Search results for: "%s"'          => 'Rezultatet e kërkimit për: "%s"',
+			'Category: %s'                      => 'Kategoria: %s',
+			'Partners'                          => 'Partnerë',
+			'Pause video'                       => 'Vendos videon në pauzë',
+			'Play video'                        => 'Luaj videon',
+			'Failed to create support request.' => 'Kërkesa për mbështetje nuk u krijua.',
+			'Could not send the message. Please try again later.' => 'Mesazhi nuk u dërgua. Ju lutemi provoni përsëri më vonë.',
+			'The attachment could not be uploaded. Please try again.' => 'Bashkëngjitja nuk u ngarkua. Ju lutemi provoni përsëri.',
+		);
+		foreach ( $agreed as $english => $text ) {
+			$this->assertSame( $text, $albanian[ $english ] ?? null, $english );
+		}
+	}
+
+	/* ------------------------------------------------------------------ cards */
+
+	/** Prints one card of the theme for the given values and returns it. */
+	private function card( string $file, array $values ): string {
+		$this->plugin_page_language( 'sq' );
+		Functions\when( 'pll_translate_string' )->alias(
+			static fn( $text, $lang ) => array( 'Uncategorized' => 'Pa kategori', 'Meeting' => 'Takim' )[ $text ] ?? $text
+		);
+		Functions\when( 'translate' )->alias( fn( $text, $domain = 'default' ) => $this->i18n_callback( 'gettext' )( $text, $text, $domain ) );
+		Functions\when( 'get_query_var' )->alias( static fn( $name, $default = '' ) => $values[ $name ] ?? $default );
+		Functions\when( 'date_i18n' )->alias( static fn( $format ) => 'M' === $format ? 'nën' : '7' );
+		Functions\when( 'is_wp_error' )->justReturn( false );
+		ob_start();
+		require NSW_TEST_THEME_DIR . 'template-parts/cards/' . $file;
+		return (string) ob_get_clean();
+	}
+
+	/** A news card for a news item in the default category, with or without a picture. */
+	private function news_card( bool $with_picture ): string {
+		Functions\when( 'get_permalink' )->justReturn( 'https://nsw.test/lajm/' );
+		Functions\when( 'get_the_title' )->justReturn( 'Lajm prove' );
+		Functions\when( 'get_the_excerpt' )->justReturn( '' );
+		Functions\when( 'get_the_date' )->justReturn( '24/12/2026' );
+		Functions\when( 'get_the_terms' )->justReturn( array( (object) array( 'slug' => 'uncategorized', 'name' => 'Uncategorized' ) ) );
+		Functions\when( 'has_post_thumbnail' )->justReturn( $with_picture );
+		Functions\when( 'get_the_post_thumbnail_url' )->justReturn( 'https://nsw.test/foto.jpg' );
+		return $this->card( 'news-card.php', array( 'nsw_theme_card_post' => new \WP_Post( array( 'ID' => 5 ) ), 'nsw_theme_card_locale' => 'sq' ) );
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts". */
+	#[TestDox('A news card on an Albanian page shows its category once, in Albanian, with and without a picture')]
+	public function test_news_card_category(): void {
+		foreach ( array( true, false ) as $with_picture ) {
+			$html = $this->news_card( $with_picture );
+			$this->assertSame( 1, substr_count( $html, 'Pa kategori' ) );
+			$this->assertStringNotContainsString( 'Uncategorized', $html );
+		}
+	}
+
+	/** Source: TSD 2.2.3, Albanian and English "for all public pages, menus and interface texts". */
+	#[TestDox('An event card on an Albanian page shows the event type in Albanian and the month in capital letters, ë included')]
+	public function test_event_card_type_and_month(): void {
+		Functions\when( 'nsw_theme_localized' )->returnArg( 1 );
+		$html = $this->card(
+			'event-card.php',
+			array(
+				'nsw_theme_card_event'  => array( 'title' => 'Takim prove', 'type' => 'meeting', 'date' => '2026-11-07' ),
+				'nsw_theme_card_locale' => 'sq',
+			)
+		);
+		$this->assertStringContainsString( '>Takim</span>', $html );
+		$this->assertStringContainsString( '>NËN</span>', $html );
 	}
 
 	/* --------------------------------------------------- gettext bridge to plugin */
