@@ -186,6 +186,34 @@ final class EnqueueTest extends TestCase {
 		$this->assertTrue( $in_footer );
 	}
 
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('The stylesheet hides a section only after the theme script has marked it, so the text shows when the script does not run')]
+	public function test_sections_show_without_the_script(): void {
+		$css = (string) preg_replace( '~/\*.*?\*/~s', '', (string) file_get_contents( NSW_TEST_THEME_DIR . 'assets/css/main.css' ) );
+
+		preg_match_all( '/([^{}]*\[data-reveal[^{}]*)\{([^{}]*)\}/', $css, $rules, PREG_SET_ORDER );
+		$this->assertNotEmpty( $rules );
+		$hiding = array();
+		foreach ( $rules as $rule ) {
+			if ( preg_match( '/opacity:\s*0\s*;|visibility:\s*hidden|display:\s*none/', $rule[2] ) ) {
+				$hiding[] = trim( $rule[1] );
+			}
+		}
+		$this->assertSame( array( '[data-reveal].is-waiting' ), $hiding );
+	}
+
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('The send button of the contact form works only once the theme script is ready, so the browser never puts the message in the page address')]
+	public function test_contact_form_waits_for_the_script(): void {
+		$form   = (string) file_get_contents( NSW_TEST_THEME_DIR . 'template-parts/sections/contact-form.php' );
+		$script = (string) file_get_contents( NSW_TEST_THEME_DIR . 'assets/js/main.js' );
+
+		$this->assertMatchesRegularExpression( '/<button type="submit"[^>]*\sdisabled[\s>]/', $form );
+		$listener = strpos( $script, 'form.addEventListener("submit"' );
+		$this->assertIsInt( $listener );
+		$this->assertSame( 2, substr_count( $script, 'submit.disabled = false;', $listener ), 'Once after each answer and once when the script is ready.' );
+	}
+
 	/** Source: TSD 2.4.2, "POST /wp-json/nsw-theme/v1/contact (..., REST nonce in X-WP-Nonce)". */
 	#[TestDox('Every public page gives the browser the address of the contact service and the security code to send with a message')]
 	public function test_contact_address_and_security_code(): void {

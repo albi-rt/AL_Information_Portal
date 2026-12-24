@@ -1489,6 +1489,8 @@ body.admin-bar .site-header { top: 32px; }
 }
 .form__error { color: var(--destructive); font-size: 0.75rem; }
 .form__honeypot { position: absolute; left: -9999px; top: -9999px; width: 1px; height: 1px; opacity: 0; }
+/* Greyed until main.js is ready to send. While it sends, the button is busy instead. */
+.form button[type="submit"]:disabled:not([aria-busy]) { opacity: 0.5; cursor: not-allowed; }
 .form__feedback { padding: 0.75rem 1rem; border-radius: var(--radius); font-size: 0.875rem; }
 /* Collapse the feedback box when it has no content so it doesn't reserve space
    between the privacy checkbox and the submit button. */
@@ -1646,21 +1648,39 @@ body.admin-bar .site-header { top: 32px; }
    Reveal animation (replaces Framer Motion)
    --------------------------------------------------------------------- */
 
+/* The stylesheet alone fades every section in when the page opens, so the text
+   shows even when main.js does not run. main.js then hides the sections below
+   the visible part of the page (is-waiting) and fades each one in when the
+   visitor scrolls to it (is-visible). */
+@keyframes nsw-reveal {
+	from { opacity: 0; transform: translateY(16px); }
+}
 [data-reveal] {
+	transform: translateY(0);
+	animation: nsw-reveal 0.6s ease backwards;
+}
+[data-reveal-delay="1"] { animation-delay: 0.1s; }
+[data-reveal-delay="2"] { animation-delay: 0.2s; }
+[data-reveal-delay="3"] { animation-delay: 0.3s; }
+[data-reveal].is-waiting {
 	opacity: 0;
 	transform: translateY(16px);
-	transition: opacity 0.6s ease, transform 0.6s ease;
+	animation: none;
 }
 [data-reveal].is-visible {
 	opacity: 1;
 	transform: translateY(0);
+	transition: opacity 0.6s ease, transform 0.6s ease;
+	animation: none;
 }
 [data-reveal-delay="1"].is-visible { transition-delay: 0.1s; }
 [data-reveal-delay="2"].is-visible { transition-delay: 0.2s; }
 [data-reveal-delay="3"].is-visible { transition-delay: 0.3s; }
 
 @media (prefers-reduced-motion: reduce) {
-	[data-reveal] { opacity: 1; transform: none; transition: none; }
+	[data-reveal],
+	[data-reveal].is-waiting,
+	[data-reveal].is-visible { opacity: 1; transform: none; transition: none; animation: none; }
 	.card, .agency-card, .news-card, .event-card, .feature { transition: none; }
 }
 

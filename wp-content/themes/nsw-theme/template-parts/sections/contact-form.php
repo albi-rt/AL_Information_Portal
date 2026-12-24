@@ -104,7 +104,7 @@ $ags['other'] = __( 'Other', 'nsw-theme' );
 
 					<div class="form__feedback" data-contact-feedback role="status" aria-live="polite"></div>
 
-					<button type="submit" class="btn btn--lg btn--block">
+					<button type="submit" class="btn btn--lg btn--block" autocomplete="off" disabled>
 						<svg class="btn__icon btn__icon--send" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2l-7 20-4-9-9-4Z"/></svg>
 						<svg class="btn__icon btn__icon--loader" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
 						<span data-submit-label><?php echo esc_html( nsw_theme_t( 'contactPage.form.submit', 'Send Message' ) ); ?></span>

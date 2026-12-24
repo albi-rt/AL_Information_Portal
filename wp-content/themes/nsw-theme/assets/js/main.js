@@ -113,19 +113,32 @@
 	function initReveal() {
 		var elements = document.querySelectorAll("[data-reveal]");
 		if (!elements.length) return;
-		if (!("IntersectionObserver" in window)) {
-			elements.forEach(function (el) { el.classList.add("is-visible"); });
-			return;
-		}
+		// Without the observer nothing is hidden: the stylesheet shows every section.
+		if (!("IntersectionObserver" in window)) return;
 		var io = new IntersectionObserver(function (entries) {
 			entries.forEach(function (entry) {
 				if (entry.isIntersecting) {
+					entry.target.classList.remove("is-waiting");
 					entry.target.classList.add("is-visible");
 					io.unobserve(entry.target);
 				}
 			});
 		}, { threshold: 0.12, rootMargin: "0px 0px -10% 0px" });
-		elements.forEach(function (el) { io.observe(el); });
+		var onScreen = [];
+		var below = [];
+		elements.forEach(function (el) {
+			(el.getBoundingClientRect().top < window.innerHeight ? onScreen : below).push(el);
+		});
+		below.forEach(function (el) {
+			el.classList.add("is-waiting");
+			io.observe(el);
+		});
+		// The stylesheet fades these in, which takes 0.9 s with the longest delay.
+		// After that they are marked as shown, so that the fade does not start
+		// again when a filter hides one and shows it later.
+		setTimeout(function () {
+			onScreen.forEach(function (el) { el.classList.add("is-visible"); });
+		}, 1000);
 	}
 
 	function initStatsCounter() {
@@ -138,6 +151,15 @@
 			});
 			return;
 		}
+		// The page holds the final figures. They start at 0 only when they will count up:
+		// figures the visitor already reads, because this script came late, stay as they are.
+		nodes = Array.prototype.filter.call(nodes, function (n) {
+			var section = n.closest("[data-reveal]");
+			return !section || window.getComputedStyle(section).opacity !== "1";
+		});
+		nodes.forEach(function (n) {
+			n.textContent = "0" + (n.getAttribute("data-stat-suffix") || "");
+		});
 		var io = new IntersectionObserver(function (entries) {
 			entries.forEach(function (entry) {
 				if (!entry.isIntersecting) return;
@@ -150,7 +172,8 @@
 				function tick(now) {
 					var p = Math.min((now - t0) / duration, 1);
 					var v = Math.round(start + (target - start) * (1 - Math.pow(1 - p, 3)));
-					el.textContent = v + suffix;
+					// The last figure is the one entered, because parseInt cuts "1,200" and "99.5".
+					el.textContent = (p < 1 ? v : el.getAttribute("data-stat-target")) + suffix;
 					if (p < 1) requestAnimationFrame(tick);
 				}
 				requestAnimationFrame(tick);
@@ -534,6 +557,9 @@
 				if (labelSpan) labelSpan.textContent = defaultLabel;
 			});
 		});
+		// The page has the button disabled. Without this script the browser would
+		// send the form itself and put the whole message in the page address.
+		submit.disabled = false;
 	}
 
 	function initAccordions() {

@@ -1224,6 +1224,17 @@ final class BlocksTest extends TestCase {
 		$this->assertStringContainsString( '<div class="stats__label">Online forms</div>', $html );
 	}
 
+	/** Source: theme behaviour, not specified in the TSD. */
+	#[TestDox('The page itself holds the figures, so that they are right when the theme script does not run')]
+	public function test_statistics_are_right_without_the_script(): void {
+		$this->render_real_template_parts();
+
+		$html = nsw_theme_block_stats( array( 'v1' => '25', 'v2' => '80%', 'v3' => 'n/a', 'v4' => '200+' ) );
+
+		preg_match_all( '/<div class="stats__value"[^>]*>([^<]*)</', $html, $shown );
+		$this->assertSame( array( '25', '80%', 'n/a', '200+' ), $shown[1] );
+	}
+
 	/** Source: TSD 2.2.3, "Statistics entered by administrators". */
 	#[TestDox('A statistic left blank or filled only with spaces counts as not entered')]
 	public function test_statistics_blank_input(): void {

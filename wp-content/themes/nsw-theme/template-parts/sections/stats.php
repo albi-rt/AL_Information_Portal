@@ -39,7 +39,7 @@ foreach ( $stats_raw as $s ) {
 		<?php foreach ( $stats as $stat ) : ?>
 			<div class="stats__item" data-reveal>
 				<?php if ( '' !== $stat['number'] ) : ?>
-					<div class="stats__value" data-stat-target="<?php echo esc_attr( $stat['number'] ); ?>" data-stat-suffix="<?php echo esc_attr( $stat['suffix'] ); ?>">0<?php echo esc_html( $stat['suffix'] ); ?></div>
+					<div class="stats__value" data-stat-target="<?php echo esc_attr( $stat['number'] ); ?>" data-stat-suffix="<?php echo esc_attr( $stat['suffix'] ); ?>"><?php echo esc_html( $stat['number'] . $stat['suffix'] ); ?></div>
 				<?php else : ?>
 					<div class="stats__value"><?php echo esc_html( $stat['raw'] ); ?></div>
 				<?php endif; ?>
